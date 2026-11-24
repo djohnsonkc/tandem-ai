@@ -1,0 +1,27 @@
+{
+  "description": "Tandem: when Claude finishes a turn that changed UI files, Codex reviews the UI/UX and shows you its findings. Claude sees them with your next message and acts only on what you ask for.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs\" hook-prompt",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs\" hook-stop",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "concepts"],
+  "properties": {
+    "summary": { "type": "string" },
+    "concepts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "rationale", "spec", "html"],
+        "properties": {
+          "name": { "type": "string" },
+          "rationale": { "type": "string" },
+          "spec": { "type": "string" },
+          "html": { "type": "string" }
+        }
+      }
+    }
+  }
+}

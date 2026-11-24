@@ -1,0 +1,12 @@
+{
+  "name": "tandem",
+  "description": "Tandem AI: two agents, one vision. Codex designs, Claude builds, you decide.",
+  "owner": { "name": "djohnsonkc" },
+  "plugins": [
+    {
+      "name": "tandem",
+      "source": "./plugins/tandem",
+      "description": "Tandem AI: Codex designs (image or HTML concepts) and reviews the UI/UX; Claude builds; you decide every step."
+    }
+  ]
+}
