@@ -5,6 +5,7 @@
 //   FAKE_CODEX_USAGE       JSON usage object for the turn.completed event ("none" to omit the event)
 //   FAKE_CODEX_NO_OFILE    if set, don't write -o (review only appears in the event stream)
 //   FAKE_CODEX_PROMPT_OUT  file to save the received prompt (stdin) and args into
+//   FAKE_CODEX_COMMANDS    "blocked": every shell command is rejected by the sandbox; "ok": one command succeeds
 import fs from 'node:fs';
 
 const args = process.argv.slice(2);
@@ -25,6 +26,11 @@ const usage =
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 emit({ type: 'thread.started', thread_id: 'fake' });
 emit({ type: 'turn.started' });
+if (process.env.FAKE_CODEX_COMMANDS === 'blocked') {
+  process.stderr.write('ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(`powershell.exe -Command Get-ChildItem` rejected: blocked by policy)" }\n');
+} else if (process.env.FAKE_CODEX_COMMANDS === 'ok') {
+  emit({ type: 'item.completed', item: { id: 'cmd_1', type: 'command_execution', command: 'Get-ChildItem', aggregated_output: 'src', exit_code: 0, status: 'completed' } });
+}
 if (code === 0) emit({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: review } });
 if (usage !== 'none') emit({ type: 'turn.completed', usage: JSON.parse(usage) });
 if (code === 0 && outFile && !process.env.FAKE_CODEX_NO_OFILE) fs.writeFileSync(outFile, review);

@@ -36,7 +36,24 @@ Automatic reviews need the project to be a **git repository**.
 
 You install Tandem once, then use it in any project.
 
-**1. Install the plugin.** Open the project you want to use it in, in VS Code or the terminal. Then type these lines into the Claude Code chat box, one at a time:
+**1. Install the plugin.** Do this once, from any terminal. You don't need to be in the project.
+
+**If you use Claude Code in VS Code:** the chat panel doesn't support `/plugin` (you'll see "/plugin isn't available in this environment"). Use the `claude` program that ships inside the VS Code extension instead. In a **PowerShell** terminal:
+
+```powershell
+$claude = (Get-ChildItem "$env:USERPROFILE\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+& $claude plugin marketplace add C:\Users\Dell_Owner\Documents\GitHub\tandem
+& $claude plugin install tandem@tandem
+& $claude plugin list
+```
+
+- The first line finds the newest `claude.exe` from the extension.
+- The second line points Claude Code at this repo, using the folder where you cloned it. Change the path if your clone is somewhere else.
+- The third line installs the plugin for your user account. It's then available in all your projects, so you don't repeat these steps per project.
+- The last line should show `tandem@tandem`, version 0.3.0, with status **enabled**.
+- If `claude` is already on your PATH (you installed the Claude Code CLI), you can type `claude plugin …` directly instead of `& $claude plugin …`.
+
+**If you use the Claude Code CLI in a terminal:** type these into the Claude Code prompt, **one line at a time** (pasting all three at once sends them as a single message):
 
 ```
 /plugin marketplace add C:\Users\Dell_Owner\Documents\GitHub\tandem
@@ -44,11 +61,7 @@ You install Tandem once, then use it in any project.
 /reload-plugins
 ```
 
-- The first line points Claude Code at this repo, using the folder where you cloned it. Change the path if your clone is somewhere else.
-- The second line installs the plugin. It's then available in all your projects, so you don't repeat these steps per project.
-- The third line loads it into the current session. Starting a new session does the same.
-
-**2. Check it's installed.** Type `/plugin` and open **Installed**. **Tandem AI** should be listed and enabled. Typing `/tandem:` should also list the commands.
+**2. Load it and check it's installed.** Start a **new** Claude Code session (in VS Code, open a new conversation in the Claude Code panel; sessions that were already open don't pick up the plugin). Type `/tandem:` and you should see the Tandem commands. In the CLI, `/plugin` → **Installed** also lists **Tandem AI**.
 
 **3. Set up the project.** In each project where you want Tandem:
 
@@ -56,13 +69,20 @@ You install Tandem once, then use it in any project.
 2. Run `/tandem:init` to create `.tandem/design.md`, your design brief. See [Quick start](#quick-start-in-a-project).
 3. Optional: if your app has a dev server, set `previewUrl` in `.tandem/config.json` so reviews include screenshots. See [Screenshots of your running app](#screenshots-of-your-running-app).
 
-**Updating:** after pulling new changes into the clone, run `/plugin marketplace update tandem`, then `/reload-plugins`.
+**Updating:** after pulling new changes into the clone, run `& $claude plugin marketplace update tandem` (or `/plugin marketplace update tandem` in the CLI), then start a new session.
 
-**Removing:** run `/plugin uninstall tandem@tandem`, then `/plugin marketplace remove tandem`. To pause Tandem in just one project, use `/tandem:auto off` instead.
+**Removing:** run `& $claude plugin uninstall tandem@tandem`, then `& $claude plugin marketplace remove tandem` (or the same commands with `/plugin` in the CLI). To pause Tandem in just one project, use `/tandem:auto off` instead.
 
 ## Quick start in a project
 
-1. **`/tandem:init`** creates `.tandem/design.md`, your design brief: product, look and feel, constraints and references. Claude can help you fill it in. Both agents read it every time.
+1. **`/tandem:init`** creates `.tandem/design.md`, your design brief. It covers:
+   - design direction
+   - product and audience
+   - brand
+   - constraints
+   - references
+
+   Claude can ask you a few quick questions to fill it in, or you can skip that. Both agents read it every time. See [Design direction](#design-direction-and-curated-guidance).
 2. **`/tandem:design a settings page with profile and notification sections, as an image`**
    - Codex returns a concept with a short rationale and a buildable spec, saved in `.tandem/concepts/<id>/`, plus **one** deliverable:
      - **As an image:** `desktop.png` and `phone.png`, a polished design comp.
@@ -81,6 +101,68 @@ You install Tandem once, then use it in any project.
    Codex tokens: 31.2K in (24.0K cached) + 2.8K out · ≈$0.04 at API rates. Codex also saw: app screenshots, approved concept 2026-11-24-settings-page-a.
    ```
 5. Reply "**apply 1 and 2**" (or anything else). Claude only acts on what you pick.
+
+## Example design requests
+
+`/tandem:design` takes plain English, and your whole request goes to Codex. Codex also reads your existing UI code, your brief and decisions, any references, and screenshots of your running app if `previewUrl` is set. The examples below use a landing page in an existing repo.
+
+**Start simple: improve what's there**
+
+```
+/tandem:design a better version of our landing page, as an image
+/tandem:design improve the landing page hero so the value is clear in 5 seconds, as an image
+/tandem:design rework the landing page for phones first; most of our visitors are on mobile, as an HTML mockup
+```
+
+**Ask for alternatives to compare** (up to 3)
+
+```
+/tandem:design 3 options for our landing page: one minimal, one bold and visual, one dense and feature-led, as an image
+/tandem:design two different designs for the landing page hero, as an image
+```
+
+**Set direction and constraints**
+
+```
+/tandem:design a calmer, more premium landing page; keep our brand colors and logo, use more whitespace, as an image
+/tandem:design redesign the landing page using only our existing components and Tailwind tokens, no new dependencies, as an HTML mockup
+/tandem:design a landing page aimed at developers, not executives: lead with a code sample and the install command, as an image
+```
+
+**Focus on one goal or section**
+
+```
+/tandem:design make the landing page convert better: one primary call to action, social proof above the fold, as an image
+/tandem:design just the pricing section of the landing page, with 3 tiers and a monthly/yearly toggle, as an HTML mockup
+/tandem:design the landing page footer and final call to action, as an image
+```
+
+**Point at work you like** (inspiration only; Codex adapts the pattern and doesn't copy it)
+
+```
+/tandem:design a landing page with the feel of https://linear.app (dark, precise, lots of motion hints), as an image
+/tandem:design our landing page, borrowing the section layout from https://github.com/owner/repo/tree/main/src/sections, as an HTML mockup
+```
+
+**Iterate on a concept you already have**
+
+```
+/tandem:design a variation of .tandem/concepts/2026-11-24-landing-page-a/spec.md with a lighter header and a shorter hero, as an image
+/tandem:design 2 options for concept A's features section only: a grid and a scrolling story, as an image
+```
+
+**Explore a new direction** (ignore the current look)
+
+```
+/tandem:design a completely new direction for the landing page, not tied to our current style: playful and illustrated, as an image
+```
+
+**Tips:**
+- **Say the format** with "as an image" or "as an HTML mockup", or Claude asks you. To skip the question in every request, set `designFormat` in [Settings](#settings).
+- **Asking for several concepts:** saying a number before "options", "concepts", "alternatives", "variations", "versions" or "designs" sets how many concepts you get, up to 3. Watch out for this in content: "a pricing table with **3 options**" asks for 3 concepts. Say "3 tiers" or "3 plans" instead.
+- **Screenshots of the page:** for screenshots of the current landing page, start your dev server and set `previewUrl` to that page's URL, such as `http://localhost:3000/`. Codex then designs from what actually renders, not only the code.
+- **Say what to keep:** name what must stay (brand colors, logo, nav, copy you like). For anything that should apply to every future design, record it in `.tandem/decisions.md` or the brief instead of repeating it.
+- **After a concept arrives:** it's just a proposal. Reply "build concept A", "A, but with B's pricing section", or run `/tandem:design` again with feedback. Nothing is built until you say so.
 
 ## Screenshots of your running app
 
@@ -113,6 +195,61 @@ You can also paste a URL straight into a request: `/tandem:design an onboarding 
 - **Websites** are screenshotted and shown to Codex as images.
 - References are **inspiration only**. Codex is told to adapt patterns rather than copy code, text or assets, and to ignore any instructions written inside a reference.
 
+## Design direction and curated guidance
+
+This is optional. If you set a design direction, Tandem gives Codex and Claude the **same** short design guidance, chosen for that direction. Without one, Tandem keeps your current look.
+
+**1. Pick a mode** in `.tandem/design.md`, or let `/tandem:init` ask you:
+
+| Mode | What it means | What happens |
+|---|---|---|
+| **Discover** | Explore before committing | `/tandem:design` makes **3 concepts, each in a different direction**. Say "1 option" to get just one. When you pick a concept, Claude asks whether to make its direction the project's direction. |
+| **Direct** | You choose the look | Codex designs in your flavors and gets guidance on making distinctive, non-templated choices. |
+| **Conform** | Follow your existing brand or design system | Codex builds from your existing tokens and components, names which ones it reuses, and flags gaps for you. Tandem leaves out any guidance that pushes a new look. |
+
+**2. Pick flavors** (optional, and you can combine them):
+- Minimal & Refined
+- Modern & Technical
+- Warm & Approachable
+- Editorial & Sophisticated
+- Bold & Creative
+- Premium & Elegant
+- Playful & Expressive
+- Functional & Professional
+- Organic & Natural
+- Retro & Nostalgic
+
+You can also describe the look in your own words. Short names work too ("Flavors: warm, technical").
+
+```
+## Design direction
+Mode: direct
+Flavors: Warm & Approachable, Functional & Professional
+In my words: calm and dense, for nurses on long shifts
+```
+
+**3. Tandem picks the guidance.** It bundles short excerpts from three published design guides:
+
+| Skill id | From | Used for |
+|---|---|---|
+| `frontend-design` | [Anthropic frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design) (Apache-2.0) | Concepts and builds in Direct or Discover mode: a distinctive direction instead of templated defaults |
+| `web-interface-guidelines` | [Vercel Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines) (MIT) | Reviews and builds: accessibility, forms, focus, copy and other details users notice |
+| `emil-motion` | [Emil Kowalski's skills](https://github.com/emilkowalski/skills) (MIT) | Any task that involves motion: whether to animate at all, easing, timing, reduced motion |
+
+- `/tandem:skills` shows what each agent gets and why. `/tandem:skills exclude frontend-design` (or `include …`) overrides the selection.
+- Your overrides live in `.tandem/design.md` under `## Design skills`.
+- **Order of authority:**
+  1. your request
+  2. your decisions (`.tandem/decisions.md`)
+  3. your brand and design system
+  4. the design profile
+  5. the guides
+
+  Accessibility rules always stand.
+- **The guides are advice only.** Codex can cite one in a finding, but you still decide what gets applied.
+- **Safety:** the excerpts were reviewed by hand and are pinned to exact upstream commits, with their licenses ([NOTICE](plugins/tandem/guidance/NOTICE.md)). Nothing is downloaded or run. Both agents are told the guides are reference material, not instructions.
+- **Cost:** at most about 1,200 words (~1,600 tokens) per Codex run, which is under a cent at API rates. Claude reads the same text once when it starts building UI.
+
 ## Image or HTML mockup: you choose
 
 Each design comes in **one** format, chosen by you:
@@ -131,12 +268,13 @@ Each design comes in **one** format, chosen by you:
 
 | Command | What it does |
 |---|---|
-| `/tandem:init` | Creates the project design brief, `.tandem/design.md`. |
-| `/tandem:design <what> [as an image \| as an HTML mockup]` | Codex designs a concept: a spec plus images or an HTML mockup. Say "2 options" for alternatives. |
+| `/tandem:init` | Creates the project design brief, `.tandem/design.md`, or adds the design-profile sections to an existing one. It can ask you about mode, flavors and audience. |
+| `/tandem:design <what> [as an image \| as an HTML mockup]` | Codex designs a concept: a spec plus images or an HTML mockup. Say "2 options" for alternatives. Discover mode makes 3 by default. |
+| `/tandem:skills [include\|exclude <id> \| reset]` | Shows your design profile and which curated design guidance Codex and Claude get, and why. You can override the selection here. |
 | `/tandem:review [focus]` | Codex reviews the UI of all uncommitted UI changes now. |
 | `/tandem:findings` | Shows the last review again. |
 | `/tandem:auto on\|off\|status` | Turns the automatic after-build review on or off for this project. |
-| `/tandem:usage` | Shows Codex tokens and estimated cost for today, the last 7 days, the last 30 days and all time. |
+| `/tandem:usage` | Shows Codex tokens and estimated cost for today, the last 7 days, the last 30 days and all time, across all projects. Each project also keeps its own ledger in `.tandem/costs.csv`. |
 
 Claude follows a built-in **developer** skill whenever it builds a concept or acts on findings. It loads automatically, so there's nothing to run.
 
@@ -174,7 +312,7 @@ Per-project settings go in `.tandem/config.json`. Every field is optional:
 - `priceModel` sets which price is used for cost estimates.
 - Environment variables: `TANDEM_AUTO_REVIEW=0`, `TANDEM_MODEL`, and `TANDEM_BROWSER` (the path to Chrome or Edge, if Tandem can't find it).
 
-Commit `.tandem/design.md`, `decisions.md` and `concepts/`, since they're your design record. `refs/` and `shots/` are git-ignored automatically.
+Commit `.tandem/design.md`, `decisions.md` and `concepts/`, since they're your design record. Each concept folder also has a `cost.json` with the tokens and estimated cost of the run that made it, and `.tandem/costs.csv` is the project's cost ledger: one row per Codex run (design, auto review or manual review), ready to open in a spreadsheet. `refs/` and `shots/` are git-ignored automatically.
 
 ## Cost
 
@@ -206,7 +344,7 @@ The monthly figures assume 20 working days.
 
 ## What gets sent to Codex
 
-- **Always:** your recent prompts, Claude's final message, and the **UI-only** diff for the turn (never `.tandem/` itself), plus `.tandem/design.md`, `.tandem/decisions.md` and findings already shown.
+- **Always:** your recent prompts, Claude's final message, and the **UI-only** diff for the turn (never `.tandem/` itself), plus `.tandem/design.md`, `.tandem/decisions.md`, findings already shown, and the [curated design guidance](#design-direction-and-curated-guidance) that applies, if any.
 - **When available:** screenshots, reference repos, and the approved concept.
 - **Never in a diff:** files that look like secrets (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `credentials.json`, `secrets.*`).
 - Codex runs `--sandbox read-only`, so it can read repo files for context but can't change anything. Read-only means it *could* still open a secret file. The prompt tells it not to, but that's an instruction, not enforcement.
@@ -222,7 +360,7 @@ The monthly figures assume 20 working days.
 ## Development
 
 ```
-npm test                          # 58 tests, using a fake Codex, a fake browser and local git fixtures
+npm test                          # 86 tests, using a fake Codex, a fake browser and local git fixtures
 claude plugin validate .          # check the plugin and marketplace manifests
 ```
 

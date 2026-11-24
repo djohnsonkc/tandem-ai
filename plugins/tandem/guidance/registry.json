@@ -1,0 +1,80 @@
+{
+  "_comment": "Tandem's curated skill registry. Each skill is a reviewed Markdown excerpt bundled in this folder, pinned to the upstream commit it came from. Nothing here is fetched or executed at runtime. 'uses' = which tasks it can serve (design: Codex concepts, review: Codex reviews, build: Claude building UI). 'modes' = design modes it applies in ('any' includes projects with no mode set). 'when' = extra condition: 'always', 'motion' (the work involves motion), or 'no-approved-concept'. Order is priority within the word budget.",
+  "version": 1,
+  "discipline": "design",
+  "budgetWords": 1400,
+  "modes": {
+    "discover": "Explore a few contrasting directions before committing.",
+    "direct": "You pick the aesthetic; Tandem picks the guidance.",
+    "conform": "Follow an existing brand, design system or component library."
+  },
+  "flavors": {
+    "Minimal & Refined": "restrained palette, generous whitespace, precise type, few elements doing a lot",
+    "Modern & Technical": "crisp grids, sharp sans type with monospace accents, neutral or dark surfaces, data-forward",
+    "Warm & Approachable": "soft colors, rounded shapes, friendly plain-spoken copy, inviting imagery",
+    "Editorial & Sophisticated": "strong typographic hierarchy, serif display type, magazine-like layout and rhythm",
+    "Bold & Creative": "confident color, large expressive type, unexpected layouts, one striking signature moment",
+    "Premium & Elegant": "understated luxury, refined type, deep or muted palette, considered pacing, high-quality imagery",
+    "Playful & Expressive": "bright color, illustration, personality in the copy, lively but purposeful motion",
+    "Functional & Professional": "clarity and density first, familiar patterns, neutral palette, efficient for repeated use",
+    "Organic & Natural": "earthy palette, natural textures and imagery, soft irregular shapes, calm pacing",
+    "Retro & Nostalgic": "period-inspired type, color and texture, with modern usability underneath"
+  },
+  "motionFlavors": ["Playful & Expressive", "Bold & Creative"],
+  "skills": [
+    {
+      "id": "frontend-design",
+      "name": "Distinctive visual direction",
+      "kind": "direction",
+      "file": "frontend-design.md",
+      "uses": ["design", "build"],
+      "modes": ["direct", "discover"],
+      "when": "no-approved-concept",
+      "summary": "Deliberate, non-templated choices of palette, type and layout grounded in the subject; avoids the tells of AI-generated pages.",
+      "source": {
+        "title": "Anthropic frontend-design skill",
+        "repo": "https://github.com/anthropics/skills",
+        "path": "skills/frontend-design/SKILL.md",
+        "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+        "license": "Apache-2.0",
+        "licenseFile": "licenses/anthropic-frontend-design-APACHE-2.0.txt"
+      }
+    },
+    {
+      "id": "web-interface-guidelines",
+      "name": "Interface details checklist",
+      "kind": "checklist",
+      "file": "web-interface-guidelines.md",
+      "uses": ["review", "build"],
+      "modes": ["any"],
+      "when": "always",
+      "summary": "Accessibility, focus, forms, motion, copy, content handling, touch and theming details users notice.",
+      "source": {
+        "title": "Vercel Web Interface Guidelines",
+        "repo": "https://github.com/vercel-labs/web-interface-guidelines",
+        "path": "command.md",
+        "commit": "434b7f91364665f2f733b310ec54809bf8f37937",
+        "license": "MIT",
+        "licenseFile": "licenses/vercel-web-interface-guidelines-MIT.txt"
+      }
+    },
+    {
+      "id": "emil-motion",
+      "name": "Purposeful motion and interaction",
+      "kind": "motion",
+      "file": "emil-motion.md",
+      "uses": ["design", "review", "build"],
+      "modes": ["any"],
+      "when": "motion",
+      "summary": "Whether to animate at all, easing and duration by element, press and popover details, reduced motion.",
+      "source": {
+        "title": "Emil Kowalski's emil-design-eng skill",
+        "repo": "https://github.com/emilkowalski/skills",
+        "path": "skills/emil-design-eng/SKILL.md",
+        "commit": "64eb3deb9a5fbfa041faf783e0bc3fd635872e9c",
+        "license": "MIT",
+        "licenseFile": "licenses/emil-kowalski-skills-MIT.txt"
+      }
+    }
+  ]
+}

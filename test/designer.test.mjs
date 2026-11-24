@@ -133,6 +133,50 @@ test('incidental words like "image upload" do not pick a format', () => {
   assert.equal(design('a profile page with an image upload and a prototype badge', {}, null).code, 3);
 });
 
+test("each design run's cost is saved in its concept folder and the project ledger", () => {
+  const r = design('a pricing page');
+  const id = idOf(r.stdout);
+  const cost = JSON.parse(fs.readFileSync(path.join(repo, '.tandem', 'concepts', id, 'cost.json'), 'utf8'));
+  assert.equal(cost.run, 'design');
+  assert.equal(cost.request, 'a pricing page');
+  assert.deepEqual(cost.tokens, { input: 30000, cachedInput: 20000, output: 3000, reasoning: 1000 });
+  assert.equal(cost.estCostUsd, 0.052);
+  assert.deepEqual(cost.conceptsInRun, [id]);
+  const rows = fs.readFileSync(path.join(repo, '.tandem', 'costs.csv'), 'utf8').trim().split(/\r?\n/);
+  assert.equal(rows.length, 2);
+  assert.match(rows[1], new RegExp(`,design,ok,${id},codex default,gpt-6\\.2-sol,30000,20000,3000,0\\.0520,a pricing page$`));
+});
+
+test('a failed design run that used tokens is still in the ledger', () => {
+  design('a page', { FAKE_CODEX_REVIEW: '{"summary":"x","concepts":[]}' });
+  const rows = fs.readFileSync(path.join(repo, '.tandem', 'costs.csv'), 'utf8').trim().split(/\r?\n/);
+  assert.match(rows[1], /,design,failed,,/);
+});
+
+test('design prompt grounds Codex in the current product and its real content', () => {
+  design('a more visually interesting landing page');
+  const { prompt } = prompts()[0];
+  assert.match(prompt, /Ground yourself in the current product first/);
+  assert.match(prompt, /Keep the real content/);
+  assert.match(prompt, /\.\.\/\.\.\/\.\.\/public\//);
+});
+
+test('on Windows, Codex runs with its Windows sandbox on so it can read the project', { skip: process.platform !== 'win32' }, () => {
+  design('a page');
+  const { args } = prompts()[0];
+  const i = args.indexOf('windows.sandbox=unelevated');
+  assert.ok(i > 0 && args[i - 1] === '-c', args.join(' '));
+  assert.ok(args.includes('read-only'));
+});
+
+test('if the sandbox blocked every command, the user is warned the design is not grounded', () => {
+  const r = design('a page', { FAKE_CODEX_COMMANDS: 'blocked' });
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /WARNING: Codex could not read any project files/);
+  assert.doesNotMatch(design('a page', { FAKE_CODEX_COMMANDS: 'ok' }).stdout, /could not read/);
+  assert.doesNotMatch(design('a page').stdout, /could not read/);
+});
+
 test('designFormat in config sets the project default; --format overrides it', () => {
   write('.tandem/config.json', JSON.stringify({ designFormat: 'html' }));
   assert.match(design('a page', {}, null).stdout, /\(HTML mockup\)/);

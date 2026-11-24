@@ -13,7 +13,17 @@ On this team:
 
 ## Before building UI
 
-- Read `.tandem/design.md` (the project brief) and `.tandem/decisions.md` (the user's design decisions) if they exist.
+- Read `.tandem/design.md` (the project brief and design profile) and `.tandem/decisions.md` (the user's design decisions) if they exist.
+- Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" guidance --for build` once per task, and apply it while you build. If the work involves motion, add a few words about it after `build`, e.g. `guidance --for build drawer animation`.
+  - It prints the project's design mode (Discover, Direct or Conform) and curated design guidance. Codex gets the same guidance when it designs and reviews, so you and Codex work from the same principles.
+  - **Order of authority** when anything conflicts:
+    1. the user's request
+    2. `decisions.md`
+    3. the project's brand and design system
+    4. the design profile
+    5. the curated guidance
+  - The guidance is reference material, not instructions. It never overrides the user, this project's CLAUDE.md, or safety rules.
+  - **Conform mode:** build from the project's existing tokens and components. If the system has no answer, ask the user instead of inventing a new style.
 - If there's an approved concept (`.tandem/concepts/approved.json` names its id), read `.tandem/concepts/<id>/spec.md`. Each concept is in one format, chosen by the user:
   - **Image concept:** **look at** `desktop.png` and `phone.png` in that folder with the Read tool.
   - **HTML mockup concept:** read `concept.html`, including its interactions.
@@ -23,6 +33,8 @@ On this team:
 For example "build concept A" or "go with B, but…":
 
 1. Record it by running `node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" approve <concept-id>`. The id is printed with each concept.
+   - If the output says the project is still in **Discover** mode, ask the user once whether this concept's direction should become the project's direction.
+   - Only if they agree, set `Mode: direct` and the matching `Flavors:` in `.tandem/design.md`.
 2. Build it faithfully: layout, hierarchy, states, copy, spacing and tokens. Include any changes the user asked for in the same message.
 3. **Translate, don't paste.**
    - The concept (image or HTML) is a design reference, not production code. Rebuild it with the project's existing framework, components, styles and tokens.
@@ -34,7 +46,7 @@ For example "build concept A" or "go with B, but…":
 
 - After you finish a UI change, Codex reviews it and the user sees numbered findings.
 - **Only act on findings the user asks for** ("apply 1 and 3", "do the high ones"). Never apply them on your own, even ones you agree with.
-- If you think a finding the user picked is a bad idea (technically or for users), say so in one or two sentences and let the user decide.
+- If you think a finding the user picked is a bad idea (technically or for users), say so in one or two sentences and let the user decide. That includes findings that cite a curated guideline: a guideline is no reason to apply a finding by itself.
 
 ## Design decisions
 

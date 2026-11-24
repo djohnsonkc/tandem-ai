@@ -9,10 +9,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "rationale", "spec", "html"],
+        "required": ["name", "rationale", "direction", "spec", "html"],
         "properties": {
           "name": { "type": "string" },
           "rationale": { "type": "string" },
+          "direction": { "type": "string" },
           "spec": { "type": "string" },
           "html": { "type": "string" }
         }

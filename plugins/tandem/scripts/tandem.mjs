@@ -15,6 +15,8 @@
 //   init          Create .tandem/design.md (project design brief) if missing.
 //   auto on|off|status   Toggle automatic review for the current project.
 //   usage         Codex token spend totals (today / 7 days / 30 days / all time).
+//   skills        Show the design profile and which curated design guidance each agent gets, and why.
+//   guidance [--for design|review|build]   Print that guidance (Claude reads it before building UI).
 //
 // No dependencies beyond Node, git and an installed Chrome/Edge. Codex runs via `codex exec`, read-only.
 
@@ -25,6 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureSet, isUp } from './screenshots.mjs';
 import { prepareReferences } from './references.mjs';
+import { FLAVOR_NAMES, guidanceFor, loadRegistry, parseProfile, skillsReport, TASKS } from './guidance.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'review-schema.json');
@@ -93,7 +96,9 @@ function snapshot(cwd) {
   try {
     if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, tmpIndex);
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
-    if (!git(['add', '-A', '--', '.'], { cwd: root, env }).ok) return null;
+    // .tandem/ is left out: Tandem writes there itself (the cost ledger, concepts), and those writes must
+    // not look like a new state, or the same UI change would be reviewed (and paid for) again.
+    if (!git(['add', '-A', '--', '.', ':(exclude).tandem'], { cwd: root, env }).ok) return null;
     const wt = git(['write-tree'], { cwd: root, env });
     if (!wt.ok) return null;
     return { root, tree: wt.out.trim() };
@@ -258,8 +263,16 @@ function contextImages(ctx) {
 
 // ------------------------------------------------------------------- codex
 
-function buildReviewPrompt({ requests, claudeReport, decisions, alreadyShown, diff, focus, ctx }) {
+// Design profile and curated guidance for this run. Resolved at use time from .tandem/design.md and the
+// bundled registry, so Codex and Claude (via `tandem.mjs guidance`) always get the same text.
+function guidanceSection(guidance) {
+  return guidance?.text ? '# Design profile and curated guidance\n' + guidance.text : null;
+}
+
+function buildReviewPrompt({ requests, claudeReport, decisions, alreadyShown, diff, focus, ctx, guidance }) {
   const parts = [readDesignerBrief()];
+  const g = guidanceSection(guidance);
+  if (g) parts.push(g);
   parts.push(
     '# Your task now: UI/UX review\n' +
       "Claude just changed the UI. Review the user interface and user experience it produces, and report findings " +
@@ -304,6 +317,7 @@ function buildReviewPrompt({ requests, claudeReport, decisions, alreadyShown, di
       "  - consistency: with the rest of the app's existing UI patterns and design tokens",
       '- Never comment on code structure, naming, refactoring, performance, tests, security or architecture, even if you notice problems.',
       '- priority "high" is for: UI that is visibly broken or unusable, a serious accessibility barrier, a UI requirement from the request that is not met, or a major deviation from the approved concept. "medium" is for clear improvements. "low" is for polish and taste.',
+      '- If curated design guidance is included above, you may name the guideline a finding comes from in its "detail". Every finding still needs a concrete effect on users; skip guideline gaps users would never notice.',
       '- Explain the user-facing benefit of each suggestion. Put concrete evidence (file, element, what the user would see) in "detail", and the main file in "file".',
       '- Keep it short: at most the 6 findings that matter most. An empty list is fine if the UI is good.',
     ].join('\n')
@@ -324,15 +338,43 @@ const FORMAT_BRIEF = {
     'Make it responsive so it works when they resize the window.',
 };
 
-function buildDesignPrompt({ request, count, format, decisions, ctx }) {
+// Discover mode: each concept explores a different aesthetic direction.
+function discoverSection(profile, count) {
+  const reg = loadRegistry();
+  const vocab = FLAVOR_NAMES().map((f) => `- ${f}: ${reg.flavors[f]}`).join('\n');
+  const candidates = [...profile.flavors, ...(profile.words ? [`"${profile.words}"`] : [])];
+  return [
+    '## Explore different directions (Discover mode)',
+    count > 1
+      ? `Give each of the ${count} concepts a clearly different aesthetic direction, so the user can compare and choose. Vary hierarchy, density and interaction approach as well as visual treatment, not just colors.`
+      : 'Make the concept take a clear, nameable aesthetic direction.',
+    candidates.length
+      ? `Start from the user's candidate directions (${candidates.join(', ')}). If there are fewer than ${count}, add contrasting flavors from the vocabulary below that suit the product and audience.`
+      : 'Pick directions from the vocabulary below that suit the product and audience. They can blend two flavors.',
+    'Flavor vocabulary:\n' + vocab,
+  ].join('\n');
+}
+
+function buildDesignPrompt({ request, count, format, decisions, ctx, guidance }) {
   const parts = [readDesignerBrief()];
+  const g = guidanceSection(guidance);
+  if (g) parts.push(g);
+  if (guidance?.profile.mode === 'discover') parts.push(discoverSection(guidance.profile, count));
   parts.push(
     '# Your task now: design concept\n' +
       `Design ${count === 1 ? 'one concept' : `${count} distinct alternative concepts`} for the request below. ` +
-      'Claude will build whichever one the user approves, in this repository\'s real stack, so read the existing UI first ' +
-      '(components, styles, tokens, and screenshots of the running app if attached) and design something that fits it, ' +
-      'unless the user asks for a new direction. You are in a read-only sandbox. Return the concept(s) as structured output; ' +
-      'do not write files.'
+      'Claude will build whichever one the user approves, in this repository\'s real stack. You are in a read-only sandbox. ' +
+      'Return the concept(s) as structured output; do not write files.'
+  );
+  parts.push(
+    [
+      '## Ground yourself in the current product first (before designing anything)',
+      '- Find and read the page(s) the request is about: the route or entry file, the components it renders, the styles and design tokens, and the data or content files behind it. Look at screenshots of the running app if attached.',
+      '- Keep the real content: names, headings, copy, project or product entries, links, images. Restyle and restructure it freely, but do not invent sample content where real content exists. Add new copy only where the design needs it, and mark it as proposed in the spec.',
+      '- Keep the existing brand and tokens (palette, type, logo) unless the user asks for a new direction. A request for something "more visually interesting" is a redesign of the real page, not a new site.',
+      '- To show the project\'s real images in your HTML, reference them by relative path. The HTML is saved at .tandem/concepts/<id>/concept.html, so the repo file public/img/a.png is ../../../public/img/a.png. No other network or absolute paths.',
+      '- In the summary, name the files you based the design on. If you could not read the project, say so plainly at the start of the summary.',
+    ].join('\n')
   );
   parts.push('## Design request from the user\n' + request);
   parts.push('## ' + FORMAT_BRIEF[format]);
@@ -343,6 +385,7 @@ function buildDesignPrompt({ request, count, format, decisions, ctx }) {
       '## What to return for each concept',
       '- name: a short, descriptive name (e.g. "Split view with sticky summary").',
       '- rationale: 2-4 sentences on why this design serves the user and the request, and its main tradeoff.',
+      '- direction: the concept\'s aesthetic direction in a few words, using the flavor names where they fit (e.g. "Warm & Approachable, dense").',
       '- spec: a buildable Markdown design spec for Claude. Cover layout and hierarchy, components, all relevant states ' +
         '(empty, loading, error, success), responsive behavior (phone and desktop), interactions, accessibility notes, ' +
         'exact copy, and design tokens (colors, spacing, type, radius). Reuse existing tokens and components by name where they exist.',
@@ -375,6 +418,10 @@ function runCodex({ root, prompt, model, schemaPath = SCHEMA_PATH, images = [] }
       '--output-schema', schemaPath,
       '-o', outFile,
     ];
+    // On Windows, `codex exec` rejects every shell command ("blocked by policy") unless its Windows sandbox
+    // is on, so Codex couldn't read a single project file. The unelevated sandbox allows reads and still
+    // denies writes. (A bare TOML word is taken as a literal string, so no quotes are needed on the command line.)
+    if (process.platform === 'win32') args.push('-c', 'windows.sandbox=unelevated');
     if (model) args.push('-m', model);
     // `--image=<path>` (one value each) so the variadic -i flag can't swallow the trailing "-".
     for (const img of images) args.push(`--image=${img}`);
@@ -407,7 +454,9 @@ function runCodex({ root, prompt, model, schemaPath = SCHEMA_PATH, images = [] }
     });
     child.on('error', (e) => finish({ ok: false, error: `Could not start Codex: ${e.message}`, usage: null }));
     child.on('close', (code) => {
-      const { usage, lastMessage } = parseCodexEvents(stdout);
+      const { usage, lastMessage, commandsOk } = parseCodexEvents(stdout);
+      // Codex's sandbox refused its commands and none succeeded: it worked from the prompt alone.
+      const readBlocked = !commandsOk && /blocked by policy|exec_command failed/i.test(stderr + stdout);
       let raw = '';
       try {
         raw = fs.readFileSync(outFile, 'utf8');
@@ -416,10 +465,10 @@ function runCodex({ root, prompt, model, schemaPath = SCHEMA_PATH, images = [] }
       }
       if (!raw.trim()) raw = lastMessage; // fall back to the final agent message in the event stream
       if (code !== 0 || !raw.trim()) {
-        return finish({ ok: false, error: summarizeCodexError(stderr + '\n' + stdout.slice(-4000), code), usage });
+        return finish({ ok: false, error: summarizeCodexError(stderr + '\n' + stdout.slice(-4000), code), usage, readBlocked });
       }
       try {
-        finish({ ok: true, data: JSON.parse(raw), usage });
+        finish({ ok: true, data: JSON.parse(raw), usage, readBlocked });
       } catch (e) {
         finish({ ok: false, error: `Codex returned unreadable output (${e.message})`, usage });
       }
@@ -490,6 +539,7 @@ function parseCodexEvents(stdout) {
   const usage = { input: 0, cachedInput: 0, output: 0, reasoning: 0 };
   let sawUsage = false;
   let lastMessage = '';
+  let commandsOk = 0;
   for (const line of stdout.split(/\r?\n/)) {
     if (!line.startsWith('{')) continue;
     let ev;
@@ -506,9 +556,11 @@ function parseCodexEvents(stdout) {
       usage.reasoning += Number(ev.usage.reasoning_output_tokens) || 0;
     } else if (ev.type === 'item.completed' && ev.item?.type === 'agent_message' && typeof ev.item.text === 'string') {
       lastMessage = ev.item.text;
+    } else if (ev.type === 'item.completed' && ev.item?.type === 'command_execution' && ev.item.exit_code === 0) {
+      commandsOk++;
     }
   }
-  return { usage: sawUsage ? usage : null, lastMessage };
+  return { usage: sawUsage ? usage : null, lastMessage, commandsOk };
 }
 
 function loadPrices() {
@@ -520,10 +572,15 @@ function loadPrices() {
 }
 
 // Estimated USD at API rates, or null if no price is known for the model.
+// The prices.json entry a run is priced as.
+function pricedAs(cfg) {
+  return cfg.priceModel || cfg.model || loadPrices().default || '';
+}
+
 function estimateCost(usage, cfg) {
   if (!usage) return null;
   const prices = loadPrices();
-  const name = cfg.priceModel || cfg.model || prices.default;
+  const name = pricedAs(cfg);
   const p = prices.models?.[name];
   if (!p) return null;
   const uncached = Math.max(0, usage.input - usage.cachedInput);
@@ -562,6 +619,47 @@ function logUsage(entry) {
     fs.appendFileSync(path.join(dataDir(), 'usage.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n');
   } catch {
     /* best effort */
+  }
+}
+
+// Per-project cost ledger: one row per Codex run in .tandem/costs.csv (opens in a spreadsheet).
+const LEDGER_FILE = 'costs.csv';
+const LEDGER_COLUMNS = [
+  'date', 'run', 'status', 'outputs', 'model', 'priced_as',
+  'input_tokens', 'cached_input_tokens', 'output_tokens', 'est_cost_usd', 'request',
+];
+
+function csvField(v) {
+  const s = String(v ?? '');
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const fmtUsd = (cost) => (cost == null ? '' : cost.toFixed(4));
+
+// Records one Codex run in the global usage log and the project's ledger. Never throws.
+function recordRun({ root, kind, session, ok, usage, cost, cfg, outputs = [], request = '' }) {
+  logUsage({ kind, session, root, ok, usage, costUsd: cost });
+  if (!root || (!ok && !usage)) return; // nothing spent, nothing to record
+  try {
+    ensureTandemDir(root);
+    const file = tandemPath(root, LEDGER_FILE);
+    const row = {
+      date: new Date().toISOString(),
+      run: kind,
+      status: ok ? 'ok' : 'failed',
+      outputs: outputs.join(' '),
+      model: cfg.model || 'codex default',
+      priced_as: pricedAs(cfg),
+      input_tokens: usage?.input ?? '',
+      cached_input_tokens: usage?.cachedInput ?? '',
+      output_tokens: usage?.output ?? '',
+      est_cost_usd: fmtUsd(cost),
+      request: String(request).replace(/\s+/g, ' ').trim().slice(0, 200),
+    };
+    const header = fs.existsSync(file) ? '' : LEDGER_COLUMNS.join(',') + '\n';
+    fs.appendFileSync(file, header + LEDGER_COLUMNS.map((c) => csvField(row[c])).join(',') + '\n');
+  } catch {
+    /* best effort: a ledger problem must never break a run */
   }
 }
 
@@ -669,6 +767,7 @@ async function hookStop(input) {
   }
 
   const ctx = await gatherDesignContext(state.root, cfg, state.recentPrompts);
+  ctx.guidance = reviewGuidance(ctx, diff, state.recentPrompts);
   const prompt = buildReviewPrompt({
     requests: state.recentPrompts,
     claudeReport: String(input.last_assistant_message || '').slice(0, 8000),
@@ -676,11 +775,15 @@ async function hookStop(input) {
     alreadyShown: state.shownFindings,
     diff,
     ctx,
+    guidance: ctx.guidance,
   });
   const result = asReview(await runCodex({ root: state.root, prompt, model: cfg.model, images: contextImages(ctx) }));
   const cost = estimateCost(result.usage, cfg);
-  logUsage({ kind: 'auto', session: input.session_id, root: state.root, ok: result.ok, usage: result.usage, costUsd: cost });
-  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx);
+  recordRun({
+    root: state.root, kind: 'review-auto', session: input.session_id, ok: result.ok, usage: result.usage, cost, cfg,
+    request: state.recentPrompts?.[state.recentPrompts.length - 1] || '',
+  });
+  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx) + readNote(result);
 
   if (!result.ok) {
     writeState(input.session_id, state);
@@ -692,12 +795,26 @@ async function hookStop(input) {
   return { systemMessage: formatForUser(result.review, spend) };
 }
 
+// Says so plainly when Codex couldn't read the project, so nobody mistakes its output for a grounded one.
+function readNote(result) {
+  return result.readBlocked
+    ? ' WARNING: Codex could not read any project files (its sandbox blocked every command), so this is not based on your actual code or content.'
+    : '';
+}
+
+function reviewGuidance(ctx, diff, texts = []) {
+  return guidanceFor(ctx.brief, { task: 'review', workText: [diff.patch, ...texts].join('\n'), approved: !!ctx.approved });
+}
+
 // One line telling the user what Codex looked at besides the diff, plus any problems gathering it.
 function contextNote(ctx) {
   const saw = [];
   if (ctx.appShots.length) saw.push('app screenshots');
   if (ctx.approved) saw.push(`approved concept ${ctx.approved.id}`);
   if (ctx.refs.repos.length || ctx.refs.images.length) saw.push(`${ctx.refs.repos.length + ctx.refs.images.length} reference(s)`);
+  const g = ctx.guidance;
+  if (g?.profile.mode) saw.push(`${g.profile.mode} mode`);
+  if (g?.sel.selected.length) saw.push(`design guidance (${g.sel.selected.map((s) => s.skill.id).join(', ')})`);
   let s = saw.length ? ` Codex also saw: ${saw.join(', ')}.` : '';
   if (ctx.notes.length) s += ` Note: ${ctx.notes.join(' ')}`;
   return s;
@@ -714,6 +831,7 @@ async function manualReview(argv) {
   const diff = diffTrees(root, headTree(root), snap.tree, cfg.uiFiles);
   if (!diff.patch.trim()) return { text: 'Tandem: there are no uncommitted UI changes to review.', code: 0 };
   const ctx = await gatherDesignContext(root, cfg, [focus]);
+  ctx.guidance = reviewGuidance(ctx, diff, [focus]);
   const prompt = buildReviewPrompt({
     requests: [],
     claudeReport: '',
@@ -722,11 +840,12 @@ async function manualReview(argv) {
     diff,
     focus: focus || 'Review the UI/UX of all uncommitted UI changes in this repository.',
     ctx,
+    guidance: ctx.guidance,
   });
   const result = asReview(await runCodex({ root, prompt, model: cfg.model, images: contextImages(ctx) }));
   const cost = estimateCost(result.usage, cfg);
-  logUsage({ kind: 'manual', root, ok: result.ok, usage: result.usage, costUsd: cost });
-  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx);
+  recordRun({ root, kind: 'review-manual', ok: result.ok, usage: result.usage, cost, cfg, request: focus });
+  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx) + readNote(result);
   if (!result.ok) return { text: `Tandem: Codex UI review did not run. ${result.error}` + (result.usage ? `\n${spend}` : ''), code: 1 };
   saveLastReview(result.review, { kind: 'manual', root });
   return { text: formatForUser(result.review, spend), code: 0 };
@@ -734,13 +853,18 @@ async function manualReview(argv) {
 
 // ------------------------------------------------------------------ design
 
+const oneLine = (s) => String(s || '').replace(/\s+/g, ' ').replace(/_/g, ' ').trim().slice(0, 120);
+
 const slugify = (s) =>
   String(s).toLowerCase().replace(/https?:\/\/\S+/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'concept';
 
+// The number of concepts the request asks for, or null if it doesn't say.
 function parseCount(request) {
-  const words = { one: 1, two: 2, three: 3 };
-  const m = request.match(/\b(\d|one|two|three)\s+(?:different\s+)?(?:options|concepts|alternatives|variations|versions|designs)\b/i);
-  if (!m) return 1;
+  const words = { one: 1, two: 2, three: 3, single: 1 };
+  const m = request.match(
+    /\b(\d|one|two|three|single)\s+(?:different\s+|distinct\s+)?(?:options?|concepts?|alternatives?|variations?|versions?|designs?|directions?)\b/i
+  );
+  if (!m) return null;
   const n = words[m[1].toLowerCase()] || Number(m[1]);
   return Math.min(Math.max(n, 1), 3);
 }
@@ -765,6 +889,7 @@ function formatFromText(text) {
 
 // Exit code when the deliverable format is unknown: the /tandem:design skill asks the user, then reruns.
 const NEEDS_FORMAT = 3;
+const DISCOVER_COUNT = 3;
 
 async function design(argv) {
   const args = [...argv];
@@ -787,25 +912,37 @@ async function design(argv) {
   }
   if (!DESIGN_FORMATS.includes(format)) return { text: `Tandem: unknown format "${format}". Use image or html.`, code: 1 };
   ensureTandemDir(root);
-  const count = parseCount(request);
   const ctx = await gatherDesignContext(root, cfg, [request]);
   ctx.approved = null; // a new design shouldn't be anchored to the previously approved concept
-  const prompt = buildDesignPrompt({ request, count, format, decisions: readDecisions(root), ctx });
+  ctx.guidance = guidanceFor(ctx.brief, { task: 'design', workText: request });
+  // Discover mode explores 3 directions unless the request says how many.
+  const discover = ctx.guidance.profile.mode === 'discover';
+  const count = parseCount(request) ?? (discover ? DISCOVER_COUNT : 1);
+  const prompt = buildDesignPrompt({ request, count, format, decisions: readDecisions(root), ctx, guidance: ctx.guidance });
   const result = await runCodex({ root, prompt, model: cfg.model, schemaPath: DESIGN_SCHEMA_PATH, images: contextImages(ctx) });
   const cost = estimateCost(result.usage, cfg);
-  logUsage({ kind: 'design', root, ok: result.ok, usage: result.usage, costUsd: cost });
-  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx);
-  if (!result.ok) return { text: `Tandem: Codex design did not run. ${result.error}` + (result.usage ? `\n${spend}` : ''), code: 1 };
+  const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx) + readNote(result);
+  const record = (ok, outputs) => recordRun({ root, kind: 'design', ok, usage: result.usage, cost, cfg, outputs, request });
+  if (!result.ok) {
+    record(false, []);
+    return { text: `Tandem: Codex design did not run. ${result.error}` + (result.usage ? `\n${spend}` : ''), code: 1 };
+  }
 
   const concepts = (Array.isArray(result.data?.concepts) ? result.data.concepts : [])
     .filter((c) => c && typeof c.html === 'string' && c.html.trim())
     .slice(0, count);
-  if (!concepts.length) return { text: `Tandem: Codex returned no usable design concept.\n${spend}`, code: 1 };
+  if (!concepts.length) {
+    record(false, []);
+    return { text: `Tandem: Codex returned no usable design concept.\n${spend}`, code: 1 };
+  }
 
   const stamp = new Date().toISOString().slice(0, 10);
   const base = `${stamp}-${slugify(request)}`;
   const kind = format === 'image' ? 'image' : 'HTML mockup';
   const out = [`Tandem: Codex design ${concepts.length === 1 ? 'concept' : 'concepts'} (${kind}) for: ${request}`];
+  if (discover && parseCount(request) == null) {
+    out.push(`Discover mode: ${count} different directions. Say "1 option" in the request for a single concept.`);
+  }
   if (result.data.summary) out.push(String(result.data.summary));
   const ids = [];
   concepts.forEach((c, i) => {
@@ -814,12 +951,15 @@ async function design(argv) {
     for (let n = 2; fs.existsSync(tandemPath(root, 'concepts', id)); n++) id = `${base}-${letter.toLowerCase()}${n}`;
     const dir = tandemPath(root, 'concepts', id);
     fs.mkdirSync(dir, { recursive: true });
+    const direction = oneLine(c.direction);
     fs.writeFileSync(
       path.join(dir, 'spec.md'),
-      `# ${c.name || `Concept ${letter}`}\n\n_Request: ${request}_  \n_Format: ${kind}_\n\n## Rationale\n\n${c.rationale || ''}\n\n## Spec\n\n${c.spec || ''}\n`
+      `# ${c.name || `Concept ${letter}`}\n\n_Request: ${request}_  \n_Format: ${kind}_` +
+        (direction ? `  \n_Direction: ${direction}_` : '') +
+        `\n\n## Rationale\n\n${c.rationale || ''}\n\n## Spec\n\n${c.spec || ''}\n`
     );
     const rel = (p) => path.relative(root, p).split(path.sep).join('/');
-    const lines = [`\nConcept ${letter}: ${c.name || 'Untitled'}  [id: ${id}]`, c.rationale || ''];
+    const lines = [`\nConcept ${letter}: ${c.name || 'Untitled'}  [id: ${id}]`, direction ? `Direction: ${direction}` : '', c.rationale || ''];
     const html = path.join(dir, 'concept.html');
     fs.writeFileSync(html, c.html);
     if (format === 'image') {
@@ -843,6 +983,29 @@ async function design(argv) {
     `\nYou decide: e.g. "build concept ${ids.length > 1 ? 'B' : 'A'}", "A, but with a darker header", or ask Codex for another round.`
   );
   out.push(spend);
+  // The cost travels with the output: each concept folder gets the run's cost (shared if the run made several).
+  const costFile = {
+    at: new Date().toISOString(),
+    run: 'design',
+    request,
+    model: cfg.model || 'codex default',
+    pricedAs: pricedAs(cfg),
+    tokens: result.usage,
+    estCostUsd: cost == null ? null : Number(cost.toFixed(4)),
+    conceptsInRun: ids,
+    note:
+      ids.length > 1
+        ? `This is the cost of the whole design run, which produced ${ids.length} concepts. It is not split per concept.`
+        : 'Estimated at API rates. With a ChatGPT plan, this counts against plan limits instead.',
+  };
+  for (const id of ids) {
+    try {
+      fs.writeFileSync(path.join(tandemPath(root, 'concepts', id), 'cost.json'), JSON.stringify(costFile, null, 2) + '\n');
+    } catch {
+      /* best effort */
+    }
+  }
+  record(true, ids);
   return { text: out.join('\n'), code: 0 };
 }
 
@@ -858,21 +1021,50 @@ function approve(argv) {
     return { text: `Tandem: no concept "${id}" in .tandem/concepts/.`, code: 1 };
   }
   fs.writeFileSync(file, JSON.stringify({ id, approvedAt: new Date().toISOString() }, null, 2) + '\n');
-  return { text: `Tandem: concept ${id} is approved. Codex reviews will compare the build against it.`, code: 0 };
+  let text = `Tandem: concept ${id} is approved. Codex reviews will compare the build against it.`;
+  // In Discover mode, picking a concept is a natural moment to commit to its direction. Never automatic.
+  const direction = (readText(tandemPath(root, 'concepts', id, 'spec.md')) || '').match(/^_Direction: (.+)_\s*$/m)?.[1];
+  if (direction && parseProfile(readBrief(root)).mode === 'discover') {
+    text +=
+      `\nThis concept's direction: ${direction}. The project is still in Discover mode. ` +
+      'To make this the project\'s direction, set "Mode: direct" and its flavors in .tandem/design.md (only if the user wants that).';
+  }
+  return { text, code: 0 };
 }
+
+// The Design Profile: optional sections Tandem reads to pick the design mode and curated guidance.
+const PROFILE_DIRECTION = `## Design direction
+Mode: <!-- discover (explore a few directions first) | direct (you pick the aesthetic) | conform (follow an existing brand or design system) -->
+Flavors: <!-- one or more, comma-separated: ${'FLAVORS'} -->
+In my words: <!-- optional, e.g. "calm and dense, for dispatchers working under time pressure" -->
+`;
+
+const PROFILE_SKILLS = `## Design skills
+Tandem picks curated design guidance from the mode and flavors above. Run /tandem:skills to see what it picked and why.
+Include: <!-- skill ids to always use -->
+Exclude: <!-- skill ids to never use -->
+`;
 
 const BRIEF_TEMPLATE = `# Design brief
 
 Codex reads this before every design and review, and so does Claude. Keep it short and edit it any time.
 
-## Product
-What it is, who it's for, and the one thing users must be able to do easily.
+${PROFILE_DIRECTION}
+## Product and audience
+<!-- What it is, who it's for, and the one thing users must be able to do easily. -->
 
-## Look and feel
-For example: calm, dense, playful, editorial. Brand colors and fonts if you have them.
+## Brand and design system
+<!-- Brand colors, fonts and logo rules, and where the design system lives (token files, a component library,
+a DESIGN.md). In conform mode, both agents follow these first. -->
+
+## Typography, color, layout and motion
+<!-- Any direction you already have. Leave it empty to let the mode and flavors decide. -->
+
+## Accessibility and interaction
+<!-- For example: WCAG 2.2 AA, keyboard-first, respects reduced-motion settings, usable one-handed on phones. -->
 
 ## Constraints
-For example: must work on phones first, WCAG AA, reuse the existing component library, no new UI dependencies.
+<!-- For example: phones first, reuse the existing component library, no new UI dependencies. -->
 
 ## References
 One per line, as a URL and a note on what to take from it. GitHub repos (a folder link works too) are read
@@ -881,15 +1073,66 @@ as code. Websites are screenshotted.
 - https://github.com/owner/repo/tree/main/src/components: card and form styling
 - https://example.com: overall feel, generous whitespace
 -->
-`;
+
+${PROFILE_SKILLS}`;
+
+const withFlavors = (s) => s.replace('FLAVORS', FLAVOR_NAMES().join(', '));
 
 function init() {
   const root = repoRoot(process.cwd()) || process.cwd();
   ensureTandemDir(root);
   const brief = tandemPath(root, 'design.md');
-  if (fs.existsSync(brief)) return `Tandem: ${path.relative(root, brief)} already exists. Edit it to update the brief.`;
-  fs.writeFileSync(brief, BRIEF_TEMPLATE);
-  return `Tandem: created ${path.relative(root, brief).split(path.sep).join('/')}. Fill it in (product, look and feel, constraints, references).`;
+  const rel = path.relative(root, brief).split(path.sep).join('/');
+  if (fs.existsSync(brief)) {
+    // Existing briefs keep working. Add the design-profile sections they lack, without touching anything else.
+    const text = fs.readFileSync(brief, 'utf8');
+    const add = [];
+    if (!/^##\s+Design direction\b/im.test(text)) add.push(withFlavors(PROFILE_DIRECTION));
+    if (!/^##\s+Design skills\b/im.test(text)) add.push(PROFILE_SKILLS);
+    if (!add.length) return `Tandem: ${rel} already exists. Edit it to update the brief.`;
+    fs.writeFileSync(brief, text.replace(/\s*$/, '\n\n') + add.join('\n'));
+    return `Tandem: ${rel} already exists. Added the design profile sections (${add.length === 2 ? 'Design direction, Design skills' : add[0] === PROFILE_SKILLS ? 'Design skills' : 'Design direction'}) at the end; the rest is unchanged.`;
+  }
+  fs.writeFileSync(brief, withFlavors(BRIEF_TEMPLATE));
+  return `Tandem: created ${rel}. Fill it in: design direction, product and audience, brand, constraints, references.`;
+}
+
+function readApprovedId(root) {
+  try {
+    return JSON.parse(fs.readFileSync(tandemPath(root, 'concepts', 'approved.json'), 'utf8')).id || null;
+  } catch {
+    return null;
+  }
+}
+
+// The same guidance Codex gets, printed for Claude (the developer skill runs `guidance --for build`).
+function guidanceCommand(argv) {
+  const fi = argv.indexOf('--for');
+  const task = fi >= 0 ? String(argv[fi + 1] || '').toLowerCase() : 'build';
+  if (!TASKS.includes(task)) return { text: `Tandem: unknown task "${task}". Use ${TASKS.join(', ')}.`, code: 1 };
+  const root = repoRoot(process.cwd()) || process.cwd();
+  const approved = task === 'build' && !!readApprovedId(root);
+  const about = argv.filter((a, i) => i !== fi && i !== fi + 1).join(' ');
+  const g = guidanceFor(readBrief(root), { task, workText: about, approved });
+  if (!g.text) {
+    return {
+      text: 'Tandem: no design mode is set and no curated guidance applies. Follow .tandem/design.md, .tandem/decisions.md and the existing UI.',
+      code: 0,
+    };
+  }
+  const picked = g.sel.selected.map((s) => s.skill.id).join(', ') || 'none';
+  return {
+    text:
+      `Tandem design guidance for ${task} (mode: ${g.profile.mode || 'not set'}; guides: ${picked}). Codex gets the same guidance when it designs and reviews.\n\n` +
+      g.text,
+    code: 0,
+  };
+}
+
+function skills() {
+  const root = repoRoot(process.cwd()) || process.cwd();
+  const brief = readBrief(root);
+  return skillsReport(brief, { approved: !!readApprovedId(root), briefExists: fs.existsSync(tandemPath(root, 'design.md')) });
 }
 
 function lastFindings() {
@@ -980,19 +1223,25 @@ async function main() {
       if (out) process.stdout.write(JSON.stringify(out));
       return 0;
     }
-    const withCode = { review: () => manualReview(rest), design: () => design(rest), approve: () => approve(rest) }[cmd];
+    const withCode = {
+      review: () => manualReview(rest),
+      design: () => design(rest),
+      approve: () => approve(rest),
+      guidance: () => guidanceCommand(rest),
+    }[cmd];
     if (withCode) {
       const { text, code } = await withCode();
       process.stdout.write(text + '\n');
       return code;
     }
-    const simple = { findings: lastFindings, usage: usageReport, auto: () => auto(rest), init }[cmd];
+    const simple = { findings: lastFindings, usage: usageReport, auto: () => auto(rest), init, skills }[cmd];
     if (simple) {
       process.stdout.write(simple() + '\n');
       return 0;
     }
     process.stderr.write(
-      'usage: tandem.mjs hook-prompt | hook-stop | design <request> | approve <id>|--clear | review [--focus text] | findings | init | auto [on|off|status] | usage\n'
+      'usage: tandem.mjs hook-prompt | hook-stop | design <request> | approve <id>|--clear | review [--focus text] | findings | init | ' +
+        'auto [on|off|status] | usage | skills | guidance [--for design|review|build] [about text]\n'
     );
     return 2;
   } catch (e) {

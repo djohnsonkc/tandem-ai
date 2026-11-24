@@ -1,6 +1,6 @@
 ---
 description: Ask Codex (the designer) for a UI design concept, delivered as an image or an HTML mockup, before Claude builds it
-argument-hint: "<what to design> [as an image | as an HTML mockup] (say '2 options' for alternatives; paste GitHub or website URLs as references)"
+argument-hint: "<what to design> [as an image | as an HTML mockup] (say '2 options' for alternatives, '1 option' in Discover mode for one; paste GitHub or website URLs as references)"
 disable-model-invocation: true
 allowed-tools: Bash(node:*) AskUserQuestion
 ---

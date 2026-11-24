@@ -278,6 +278,26 @@ test('usage command totals the log', () => {
   assert.match(out, /All time\s+2 reviews/);
 });
 
+test('every review run is added to the project cost ledger', () => {
+  const ledger = path.join(repo, '.tandem', 'costs.csv');
+  submit('restyle, the hero');
+  write('styles.css', 'h1 { color: red; }\n');
+  stop();
+  run('review', null, {}, ['--focus', 'mobile']);
+  const rows = fs.readFileSync(ledger, 'utf8').trim().split(/\r?\n/);
+  assert.equal(rows[0], 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request');
+  assert.equal(rows.length, 3);
+  assert.match(rows[1], /,review-auto,ok,,codex default,gpt-6\.2-sol,30000,20000,3000,0\.0520,"restyle, the hero"$/);
+  assert.match(rows[2], /,review-manual,ok,.*,mobile$/);
+});
+
+test('a failed run that spent nothing is not added to the ledger', () => {
+  submit('change');
+  write('a.css', 'x');
+  stop({ FAKE_CODEX_EXIT: '1', FAKE_CODEX_USAGE: 'none', FAKE_CODEX_STDERR: 'ERROR: boom' });
+  assert.ok(!fs.existsSync(path.join(repo, '.tandem', 'costs.csv')));
+});
+
 test('usage with no history', () => {
   assert.match(run('usage', null).stdout, /no Codex reviews recorded yet/);
 });
