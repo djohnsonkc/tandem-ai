@@ -54,7 +54,7 @@ const write = (f, s) => {
 };
 const brief = (profile) => write('.tandem/design.md', `# Brief\nA task app for nurses.\n\n## Design direction\n${profile}\n`);
 const design = (words, n = 1) =>
-  run('design', { args: ['--format', 'html', ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(n) } });
+  run('design', { args: ['--no-profile', '--format', 'html', ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(n) } });
 const S = { session_id: 'sess-g' };
 const reviewOf = (file, content) => {
   run('hook-prompt', { input: { ...S, cwd: repo, prompt: 'change it' } });

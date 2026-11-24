@@ -27,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureSet, isUp } from './screenshots.mjs';
 import { prepareReferences } from './references.mjs';
-import { FLAVOR_NAMES, guidanceFor, loadRegistry, parseProfile, skillsReport, TASKS } from './guidance.mjs';
+import { FLAVOR_NAMES, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'review-schema.json');
@@ -235,7 +235,9 @@ async function gatherDesignContext(root, cfg, extraTexts = []) {
 
 function contextSections(ctx) {
   const parts = [];
-  parts.push('## Project design brief (from the user)\n' + (ctx.brief || 'None yet.'));
+  // The template's <!-- hints --> and examples are for the user, not content: Codex sees only what the user wrote.
+  const brief = String(ctx.brief || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  parts.push('## Project design brief (from the user)\n' + (brief || 'None yet.'));
   if (ctx.refs.repos.length) {
     parts.push(
       '## Reference repositories (local read-only copies; read their components, styles and tokens for inspiration)\n' +
@@ -355,6 +357,20 @@ function discoverSection(profile, count) {
   ].join('\n');
 }
 
+// "Drastically improve", "redesign", "from scratch": the user wants a new structure, not a restyle.
+const REDESIGN_RE =
+  /\b(drastic(?:ally)?|radical(?:ly)?|redesign\w*|re-design\w*|from scratch|overhaul\w*|reimagin\w*|re-imagin\w*|rethink\w*|start over|completely new|totally new|brand[- ]new)\b/i;
+
+function redesignSection() {
+  return [
+    '## The user asked for a redesign: the current layout is NOT a constraint',
+    '- Keep the real content (copy, entries, links, images) and the brand assets (logo, brand colors, fonts) unless the design mode or flavors call for a new look.',
+    '- Do not keep the current structure: rethink the section order, layout, grid, hierarchy, composition and navigation from first principles for this content and audience.',
+    '- A result that a visitor would recognize as the current page with a bigger headline or new colors fails this request. Be bold.',
+    '- In the rationale, say in one sentence what changed structurally compared to the current page.',
+  ].join('\n');
+}
+
 function buildDesignPrompt({ request, count, format, decisions, ctx, guidance }) {
   const parts = [readDesignerBrief()];
   const g = guidanceSection(guidance);
@@ -377,6 +393,7 @@ function buildDesignPrompt({ request, count, format, decisions, ctx, guidance })
     ].join('\n')
   );
   parts.push('## Design request from the user\n' + request);
+  if (REDESIGN_RE.test(request)) parts.push(redesignSection());
   parts.push('## ' + FORMAT_BRIEF[format]);
   parts.push('## Design decisions the user has already made (respect these)\n' + (decisions || 'None recorded.'));
   parts.push(...contextSections(ctx));
@@ -889,17 +906,44 @@ function formatFromText(text) {
 
 // Exit code when the deliverable format is unknown: the /tandem:design skill asks the user, then reruns.
 const NEEDS_FORMAT = 3;
+// Exit code when the design profile has no mode yet: the skill asks for mode and flavors, saves them, then reruns.
+const NEEDS_PROFILE = 4;
 const DISCOVER_COUNT = 3;
+
+// The profile needs the user before a design run: no mode at all, or Direct with no direction named.
+function profileGap(profile) {
+  if (!profile.mode) return 'mode';
+  if (profile.mode === 'direct' && !profile.flavors.length && !profile.words) return 'flavors';
+  return '';
+}
 
 async function design(argv) {
   const args = [...argv];
   let format = '';
   const fi = args.indexOf('--format');
   if (fi >= 0) [, format] = args.splice(fi, 2);
+  // --no-profile: the user chose to skip the profile questions for this run (keeps the current look, one concept).
+  const npi = args.indexOf('--no-profile');
+  const skipProfile = npi >= 0;
+  if (skipProfile) args.splice(npi, 1);
   const request = (args.join(' ').trim() || readStdin()).trim();
   if (!request) return { text: 'Tandem: tell Codex what to design, e.g. /tandem:design a pricing page with 3 tiers', code: 1 };
   const root = repoRoot(process.cwd()) || process.cwd();
   const cfg = loadConfig(root);
+  const gap = skipProfile ? '' : profileGap(parseProfile(readBrief(root)));
+  if (gap) {
+    return {
+      text:
+        (gap === 'mode'
+          ? 'TANDEM_NEEDS_PROFILE: the design profile in .tandem/design.md has no Mode or Flavors yet, so Codex would only ' +
+            'polish the current look in a single concept. Ask the user for Mode (Discover is recommended for a first design: ' +
+            '3 contrasting concepts) and Flavors, '
+          : 'TANDEM_NEEDS_PROFILE: the design profile is in Direct mode but names no flavors. Ask the user for Flavors, ') +
+        'save them with `tandem.mjs profile --mode <discover|direct|conform> --flavors "<names>"`, then rerun. ' +
+        'To design without a profile this once, rerun with --no-profile.',
+      code: NEEDS_PROFILE,
+    };
+  }
   format = (format || formatFromText(request) || cfg.designFormat || '').toLowerCase();
   if (!format) {
     return {
@@ -1027,7 +1071,8 @@ function approve(argv) {
   if (direction && parseProfile(readBrief(root)).mode === 'discover') {
     text +=
       `\nThis concept's direction: ${direction}. The project is still in Discover mode. ` +
-      'To make this the project\'s direction, set "Mode: direct" and its flavors in .tandem/design.md (only if the user wants that).';
+      'To make this the project\'s direction (only if the user wants that), run ' +
+      '`tandem.mjs profile --mode direct --flavors "<its flavors>"`.';
   }
   return { text, code: 0 };
 }
@@ -1095,6 +1140,52 @@ function init() {
   }
   fs.writeFileSync(brief, withFlavors(BRIEF_TEMPLATE));
   return `Tandem: created ${rel}. Fill it in: design direction, product and audience, brand, constraints, references.`;
+}
+
+// Set one profile line ("Mode:", "Flavors:", "In my words:") in place, keeping any <!-- hint --> after the value.
+function setProfileLine(text, name, value) {
+  const re = new RegExp(`^([ \\t>*_-]*\\**${name}\\**[ \\t]*:\\**)([^\\r\\n]*)$`, 'im');
+  const m = text.match(re);
+  if (!m) return null;
+  const i = m[2].indexOf('<!--');
+  const hint = i >= 0 ? ' ' + m[2].slice(i) : '';
+  return text.replace(re, () => `${m[1]} ${value}${hint}`);
+}
+
+// Save the user's answers to the profile questions into .tandem/design.md. Only what is passed changes.
+//   profile --mode discover|direct|conform [--flavors "Bold & Creative, Modern"] [--words "calm and dense"]
+function profile(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i].replace(/^--/, '');
+    if (['mode', 'flavors', 'words'].includes(k)) opts[k] = String(argv[++i] ?? '').trim();
+  }
+  const mode = (opts.mode || '').toLowerCase();
+  if (opts.mode !== undefined && !MODES.includes(mode)) {
+    return { text: `Tandem: unknown mode "${opts.mode}". Use ${MODES.join(', ')}.`, code: 1 };
+  }
+  if (!mode && opts.flavors === undefined && opts.words === undefined) {
+    return { text: 'usage: tandem.mjs profile --mode discover|direct|conform [--flavors "names"] [--words "text"]', code: 1 };
+  }
+  init(); // creates the brief, or adds a missing Design direction section
+  const root = repoRoot(process.cwd()) || process.cwd();
+  const file = tandemPath(root, 'design.md');
+  let text = fs.readFileSync(file, 'utf8');
+  const { flavors, custom } = normalizeFlavors(opts.flavors || '');
+  const words = [opts.words, ...custom].filter(Boolean).join('; ');
+  const set = (name, value) => {
+    const next = setProfileLine(text, name, value);
+    if (next == null) throw new Error(`no "${name}:" line in .tandem/design.md`);
+    text = next;
+  };
+  if (mode) set('Mode', mode);
+  if (flavors.length) set('Flavors?', flavors.join(', '));
+  if (words) set('In my words', words);
+  fs.writeFileSync(file, text);
+  const p = parseProfile(text);
+  const saved = [`Mode: ${p.mode || 'not set'}`, `Flavors: ${p.flavors.join(', ') || 'none'}`];
+  if (p.words) saved.push(`In my words: ${p.words}`);
+  return { text: `Tandem: saved the design profile in .tandem/design.md. ${saved.join('. ')}.`, code: 0 };
 }
 
 function readApprovedId(root) {
@@ -1228,6 +1319,7 @@ async function main() {
       design: () => design(rest),
       approve: () => approve(rest),
       guidance: () => guidanceCommand(rest),
+      profile: () => profile(rest),
     }[cmd];
     if (withCode) {
       const { text, code } = await withCode();
@@ -1240,7 +1332,8 @@ async function main() {
       return 0;
     }
     process.stderr.write(
-      'usage: tandem.mjs hook-prompt | hook-stop | design <request> | approve <id>|--clear | review [--focus text] | findings | init | ' +
+      'usage: tandem.mjs hook-prompt | hook-stop | design [--format image|html] [--no-profile] <request> | approve <id>|--clear | ' +
+        'review [--focus text] | findings | init | profile --mode <mode> [--flavors names] [--words text] | ' +
         'auto [on|off|status] | usage | skills | guidance [--for design|review|build] [about text]\n'
     );
     return 2;

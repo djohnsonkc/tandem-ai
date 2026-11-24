@@ -53,7 +53,7 @@ function run(sub, { input, args = [], extra } = {}) {
 }
 
 const design = (words, extra, format = 'image') =>
-  run('design', { args: [...(format ? ['--format', format] : []), ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(1), ...extra } });
+  run('design', { args: ['--no-profile', ...(format ? ['--format', format] : []), ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(1), ...extra } });
 const prompts = () => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
 const imagesOf = (call) => call.args.filter((a) => a.startsWith('--image=')).map((a) => a.slice('--image='.length));
 const idOf = (out) => out.match(/\[id: ([\w.-]+)\]/)[1];
@@ -206,13 +206,13 @@ test('approved HTML concept: reviews point Codex at the mockup file', () => {
 });
 
 test('"2 options" asks for two distinct concepts', () => {
-  const r = run('design', { args: ['--format', 'image', 'settings', 'page,', '2', 'options'], extra: { FAKE_CODEX_REVIEW: DESIGN(2) } });
+  const r = run('design', { args: ['--no-profile', '--format', 'image', 'settings', 'page,', '2', 'options'], extra: { FAKE_CODEX_REVIEW: DESIGN(2) } });
   assert.match(prompts()[0].prompt, /2 distinct alternative concepts/);
   assert.match(r.stdout, /Concept A:[\s\S]*Concept B:/);
 });
 
 test('design request can come from stdin', () => {
-  const r = run('design', { input: 'a login screen', args: ['--format', 'html'], extra: { FAKE_CODEX_REVIEW: DESIGN(1) } });
+  const r = run('design', { input: 'a login screen', args: ['--no-profile', '--format', 'html'], extra: { FAKE_CODEX_REVIEW: DESIGN(1) } });
   assert.equal(r.code, 0, r.stderr);
   assert.match(prompts()[0].prompt, /a login screen/);
 });
@@ -399,4 +399,72 @@ test('previewUrl is not treated as a design reference', async () => {
   } finally {
     child.kill();
   }
+});
+
+// ------------------------------------------------- profile questions first
+
+const gate = (words, extra) =>
+  run('design', { args: ['--format', 'image', ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(3), ...extra } });
+
+test('empty profile: design asks for mode and flavors before spending a Codex run', () => {
+  run('init');
+  const r = gate('drastically improve my landing page');
+  assert.equal(r.code, 4);
+  assert.match(r.stdout, /^TANDEM_NEEDS_PROFILE/);
+  assert.match(r.stdout, /Discover is recommended/);
+  assert.equal(prompts().length, 0, 'Codex was not called');
+  assert.equal(gate('a page').code, 4, 'no design.md at all also asks');
+});
+
+test('profile command saves the answers, keeps the hints, and the next design runs in Discover', () => {
+  run('init');
+  const p = run('profile', { args: ['--mode', 'discover', '--flavors', 'Bold & Creative, modern, cozy and calm'] });
+  assert.equal(p.code, 0, p.stdout + p.stderr);
+  assert.match(p.stdout, /Mode: discover\. Flavors: Bold & Creative, Modern & Technical\. In my words: cozy and calm/);
+  const md = fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8');
+  assert.match(md, /^Mode: discover <!-- discover \(explore/m);
+  assert.match(md, /^Flavors: Bold & Creative, Modern & Technical <!--/m);
+  assert.match(md, /^In my words: cozy and calm <!--/m);
+  const r = gate('a landing page');
+  assert.equal(r.code, 0, r.stdout);
+  assert.match(prompts()[0].prompt, /3 distinct alternative concepts/);
+  assert.match(r.stdout, /Concept C:/);
+});
+
+test('Direct mode with no flavors asks for flavors; Conform needs none', () => {
+  write('.tandem/design.md', '# Brief\n\n## Design direction\nMode: direct\nFlavors:\n');
+  const r = gate('a page');
+  assert.equal(r.code, 4);
+  assert.match(r.stdout, /Direct mode but names no flavors/);
+  run('profile', { args: ['--mode', 'conform'] });
+  assert.equal(gate('a page').code, 0);
+});
+
+test('profile works without an existing brief and rejects unknown modes', () => {
+  assert.equal(run('profile', { args: ['--mode', 'wild'] }).code, 1);
+  assert.equal(run('profile', { args: ['--mode', 'direct', '--flavors', 'Retro'] }).code, 0);
+  assert.match(fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8'), /^Flavors: Retro & Nostalgic/m);
+});
+
+test('--no-profile skips the questions for one run', () => {
+  const r = run('design', { args: ['--no-profile', '--format', 'image', 'a', 'page'], extra: { FAKE_CODEX_REVIEW: DESIGN(1) } });
+  assert.equal(r.code, 0);
+  assert.match(prompts()[0].prompt, /Design one concept/);
+});
+
+test('the brief template example references (inside <!-- -->) are never fetched', () => {
+  run('init');
+  run('profile', { args: ['--mode', 'discover'] });
+  const r = gate('a page', { TANDEM_GITHUB_BASE: pathToFileURL(path.join(base, 'nowhere')).href });
+  assert.equal(r.code, 0);
+  assert.doesNotMatch(r.stdout, /owner\/repo|Could not fetch/);
+  assert.doesNotMatch(prompts()[0].prompt, /## Reference repositories|- reference website/);
+  assert.doesNotMatch(prompts()[0].prompt, /owner\/repo|for dispatchers/, 'template hints are not sent to Codex');
+});
+
+test('redesign wording tells Codex the current layout is not a constraint', () => {
+  design('drastically improve the layout of my landing page');
+  assert.match(prompts()[0].prompt, /the current layout is NOT a constraint/);
+  design('a settings page');
+  assert.doesNotMatch(prompts()[1].prompt, /the current layout is NOT a constraint/);
 });

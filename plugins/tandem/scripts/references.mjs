@@ -15,7 +15,9 @@ const GH_RE = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(tre
 export function extractReferences(text, { exclude = [] } = {}) {
   const seen = new Set();
   const refs = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
+  // HTML comments hold the brief template's examples and hints, never real references.
+  const visible = String(text || '').replace(/<!--[\s\S]*?-->/g, '');
+  for (const line of visible.split(/\r?\n/)) {
     for (const m of line.matchAll(URL_RE)) {
       const url = m[0].replace(/[.,;:!?]+$/, '');
       if (seen.has(url) || exclude.some((e) => e && url.startsWith(e))) continue;

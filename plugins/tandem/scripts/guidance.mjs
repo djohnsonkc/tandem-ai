@@ -44,18 +44,24 @@ function matchFlavor(word, names) {
   return names.find((n) => n.toLowerCase() === w) || names.find((n) => w && n.toLowerCase().split(' & ').includes(w)) || null;
 }
 
-export function parseProfile(brief) {
-  const text = String(brief || '').replace(/<!--[\s\S]*?-->/g, '');
-  const reg = loadRegistry();
-  const names = Object.keys(reg.flavors);
+// Split a flavor list into known flavor names and the user's own descriptions.
+export function normalizeFlavors(list) {
+  const names = Object.keys(loadRegistry().flavors);
   const flavors = [];
   const custom = [];
-  for (const part of listOf(field(text, 'Flavors?'))) {
+  for (const part of listOf(list)) {
     const f = matchFlavor(part, names);
     if (f) {
       if (!flavors.includes(f)) flavors.push(f);
     } else custom.push(part);
   }
+  return { flavors, custom };
+}
+
+export function parseProfile(brief) {
+  const text = String(brief || '').replace(/<!--[\s\S]*?-->/g, '');
+  const reg = loadRegistry();
+  const { flavors, custom } = normalizeFlavors(field(text, 'Flavors?'));
   const words = [field(text, 'In my words'), ...custom].filter(Boolean).join('; ');
   const modeWord = field(text, 'Mode').toLowerCase().match(/[a-z]+/)?.[0] || '';
   let mode = MODES.includes(modeWord) ? modeWord : '';

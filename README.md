@@ -197,9 +197,9 @@ You can also paste a URL straight into a request: `/tandem:design an onboarding 
 
 ## Design direction and curated guidance
 
-This is optional. If you set a design direction, Tandem gives Codex and Claude the **same** short design guidance, chosen for that direction. Without one, Tandem keeps your current look.
+If you set a design direction, Tandem gives Codex and Claude the **same** short design guidance, chosen for that direction. `/tandem:init` asks you for it, and if the mode is still empty, `/tandem:design` asks before it runs Codex. Discover is recommended for a first design. Your answers are saved, so you're asked only once. To skip the questions for one run, say so: Tandem then keeps your current look in a single concept.
 
-**1. Pick a mode** in `.tandem/design.md`, or let `/tandem:init` ask you:
+**1. Pick a mode** in `.tandem/design.md`, or let `/tandem:init` or `/tandem:design` ask you:
 
 | Mode | What it means | What happens |
 |---|---|---|
@@ -268,8 +268,8 @@ Each design comes in **one** format, chosen by you:
 
 | Command | What it does |
 |---|---|
-| `/tandem:init` | Creates the project design brief, `.tandem/design.md`, or adds the design-profile sections to an existing one. It can ask you about mode, flavors and audience. |
-| `/tandem:design <what> [as an image \| as an HTML mockup]` | Codex designs a concept: a spec plus images or an HTML mockup. Say "2 options" for alternatives. Discover mode makes 3 by default. |
+| `/tandem:init` | Creates the project design brief, `.tandem/design.md`, or adds the design-profile sections to an existing one. Then it asks you about mode, flavors and audience (you can skip). |
+| `/tandem:design <what> [as an image \| as an HTML mockup]` | Codex designs a concept: a spec plus images or an HTML mockup. If no mode is set yet, it asks for mode and flavors first. Say "2 options" for alternatives. Discover mode makes 3 by default. Words like "redesign", "drastically" or "from scratch" tell Codex the current layout is not a constraint. |
 | `/tandem:skills [include\|exclude <id> \| reset]` | Shows your design profile and which curated design guidance Codex and Claude get, and why. You can override the selection here. |
 | `/tandem:review [focus]` | Codex reviews the UI of all uncommitted UI changes now. |
 | `/tandem:findings` | Shows the last review again. |
