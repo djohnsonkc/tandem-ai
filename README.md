@@ -34,16 +34,31 @@ Automatic reviews need the project to be a **git repository**.
 
 ## Install
 
-In any Claude Code session:
+You install Tandem once, then use it in any project.
+
+**1. Install the plugin.** Open the project you want to use it in, in VS Code or the terminal. Then type these lines into the Claude Code chat box, one at a time:
 
 ```
-/plugin marketplace add C:\Users\Dell_Owner\Documents\GitHub\codev
+/plugin marketplace add C:\Users\Dell_Owner\Documents\GitHub\tandem
 /plugin install tandem@tandem
+/reload-plugins
 ```
 
-Then run `/reload-plugins`, or start a new session.
+- The first line points Claude Code at this repo, using the folder where you cloned it. Change the path if your clone is somewhere else.
+- The second line installs the plugin. It's then available in all your projects, so you don't repeat these steps per project.
+- The third line loads it into the current session. Starting a new session does the same.
 
-To remove it: `/plugin uninstall tandem@tandem`, then `/plugin marketplace remove tandem`.
+**2. Check it's installed.** Type `/plugin` and open **Installed**. **Tandem AI** should be listed and enabled. Typing `/tandem:` should also list the commands.
+
+**3. Set up the project.** In each project where you want Tandem:
+
+1. Make sure the project is a git repository. If it isn't, run `git init`.
+2. Run `/tandem:init` to create `.tandem/design.md`, your design brief. See [Quick start](#quick-start-in-a-project).
+3. Optional: if your app has a dev server, set `previewUrl` in `.tandem/config.json` so reviews include screenshots. See [Screenshots of your running app](#screenshots-of-your-running-app).
+
+**Updating:** after pulling new changes into the clone, run `/plugin marketplace update tandem`, then `/reload-plugins`.
+
+**Removing:** run `/plugin uninstall tandem@tandem`, then `/plugin marketplace remove tandem`. To pause Tandem in just one project, use `/tandem:auto off` instead.
 
 ## Quick start in a project
 
