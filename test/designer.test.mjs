@@ -412,6 +412,7 @@ test('empty profile: design asks for mode and flavors before spending a Codex ru
   assert.equal(r.code, 4);
   assert.match(r.stdout, /^TANDEM_NEEDS_PROFILE/);
   assert.match(r.stdout, /Discover is recommended/);
+  assert.match(r.stdout, /Minimal & Refined: .*See: https:\/\//);
   assert.equal(prompts().length, 0, 'Codex was not called');
   assert.equal(gate('a page').code, 4, 'no design.md at all also asks');
 });

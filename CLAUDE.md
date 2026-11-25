@@ -39,6 +39,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - `In my words:`
   - `Include:` and `Exclude:` skill ids
 - **Registry:** `plugins/tandem/guidance/registry.json`. Bundled, reviewed Markdown excerpts, each pinned to an upstream commit with its license (`NOTICE.md`, `licenses/`). Nothing is fetched or executed at runtime.
+- **Flavor examples:** `flavorExamples` and `galleries` in the registry list live sites for each flavor (checked 2026-11-24). `init` and the `TANDEM_NEEDS_PROFILE` output print them, and the skills put them in the flavor question. They are inspiration only and are never sent to Codex.
 - **Selection** is a simple table, resolved at use time (`scripts/guidance.mjs`). There is no scoring engine and no compiled guidance file.
   - **Mode:** Conform drops the "direction" guide.
   - **Task:** design, review or build.

@@ -20,6 +20,20 @@
     "Organic & Natural": "earthy palette, natural textures and imagery, soft irregular shapes, calm pacing",
     "Retro & Nostalgic": "period-inspired type, color and texture, with modern usability underneath"
   },
+  "_examplesComment": "Live sites that show each flavor, shown to the user when they pick flavors. Inspiration only; sites get redesigned, so recheck them now and then (last checked 2026-11-24).",
+  "flavorExamples": {
+    "Minimal & Refined": ["culturedcode.com/things", "rauno.me"],
+    "Modern & Technical": ["linear.app", "vercel.com"],
+    "Warm & Approachable": ["headspace.com", "airbnb.com"],
+    "Editorial & Sophisticated": ["stripe.com/press", "pudding.cool"],
+    "Bold & Creative": ["gumroad.com"],
+    "Premium & Elegant": ["aesop.com", "rolex.com"],
+    "Playful & Expressive": ["duolingo.com"],
+    "Functional & Professional": ["gov.uk", "github.com"],
+    "Organic & Natural": ["allbirds.com", "patagonia.com"],
+    "Retro & Nostalgic": ["poolsuite.net"]
+  },
+  "galleries": ["siteinspire.com", "minimal.gallery"],
   "motionFlavors": ["Playful & Expressive", "Bold & Creative"],
   "skills": [
     {

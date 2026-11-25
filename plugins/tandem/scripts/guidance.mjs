@@ -248,3 +248,20 @@ export function skillsReport(brief, { approved = false, briefExists = true } = {
 }
 
 export const FLAVOR_NAMES = () => Object.keys(loadRegistry().flavors);
+
+// The flavor list the skills show when they ask the user to pick: each flavor's look plus live example sites,
+// so the user can see a flavor instead of guessing from its name.
+export function flavorExamplesText() {
+  const reg = loadRegistry();
+  const ex = reg.flavorExamples || {};
+  const lines = Object.entries(reg.flavors).map(([name, desc]) => {
+    const sites = (ex[name] || []).map((s) => `https://${s}`).join(', ');
+    return `- ${name}: ${desc}${sites ? `. See: ${sites}` : ''}`;
+  });
+  const galleries = (reg.galleries || []).map((s) => `https://${s}`).join(', ');
+  return [
+    'Flavors, with example sites (inspiration only; any site the user likes can also be passed to /tandem:design as a reference URL):',
+    ...lines,
+    ...(galleries ? [`More to browse by style: ${galleries}`] : []),
+  ].join('\n');
+}

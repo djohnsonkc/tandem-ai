@@ -27,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureSet, isUp } from './screenshots.mjs';
 import { prepareReferences } from './references.mjs';
-import { FLAVOR_NAMES, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
+import { FLAVOR_NAMES, flavorExamplesText, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'review-schema.json');
@@ -940,7 +940,8 @@ async function design(argv) {
             '3 contrasting concepts) and Flavors, '
           : 'TANDEM_NEEDS_PROFILE: the design profile is in Direct mode but names no flavors. Ask the user for Flavors, ') +
         'save them with `tandem.mjs profile --mode <discover|direct|conform> --flavors "<names>"`, then rerun. ' +
-        'To design without a profile this once, rerun with --no-profile.',
+        'To design without a profile this once, rerun with --no-profile.\n\n' +
+        flavorExamplesText(),
       code: NEEDS_PROFILE,
     };
   }
@@ -1123,8 +1124,14 @@ ${PROFILE_SKILLS}`;
 
 const withFlavors = (s) => s.replace('FLAVORS', FLAVOR_NAMES().join(', '));
 
+// init's message, plus the flavor examples while the profile still has no mode (the skill asks for flavors next).
 function init() {
   const root = repoRoot(process.cwd()) || process.cwd();
+  const text = initBrief(root);
+  return parseProfile(readBrief(root)).mode ? text : `${text}\n\n${flavorExamplesText()}`;
+}
+
+function initBrief(root) {
   ensureTandemDir(root);
   const brief = tandemPath(root, 'design.md');
   const rel = path.relative(root, brief).split(path.sep).join('/');

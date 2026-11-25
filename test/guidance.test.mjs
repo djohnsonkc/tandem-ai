@@ -245,6 +245,17 @@ test('init writes the profile sections, listing every flavor, with no mode chose
   assert.match(run('skills').stdout, /Mode: not set/);
 });
 
+test('every flavor has example sites, and init shows them until a mode is chosen', () => {
+  const reg = loadRegistry();
+  assert.deepEqual(Object.keys(reg.flavorExamples).sort(), Object.keys(reg.flavors).sort());
+  for (const [f, sites] of Object.entries(reg.flavorExamples)) assert.ok(sites.length, f);
+  const out = run('init').stdout;
+  assert.match(out, /Modern & Technical: .*See: https:\/\/linear\.app/);
+  assert.match(out, /More to browse by style: https:\/\/siteinspire\.com/);
+  run('profile', { args: ['--mode', 'discover'] });
+  assert.doesNotMatch(run('init').stdout, /See: https/);
+});
+
 test('init adds missing profile sections to an existing brief without changing it', () => {
   write('.tandem/design.md', '# My brief\nKeep this.\n');
   assert.match(run('init').stdout, /Added the design profile sections/);

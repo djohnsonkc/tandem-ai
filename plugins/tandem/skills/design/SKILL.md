@@ -32,6 +32,8 @@ $ARGUMENTS
      - Bold & Creative, Playful & Expressive
 
      Say flavors are optional in Discover and Conform, that I can combine them, and that I can describe my own with "Other".
+   - The output ends with each flavor's look and example sites. Put both in that flavor option's description, with the full URLs, such as "Crisp grids, sharp sans type, data-forward. See: https://linear.app, https://vercel.com".
+   - Before the questions, print the flavor list with its example links and the gallery links as plain text. That way I can open them while the questions are up. Add one line: "Not sure? Pick Discover and compare 3 real concepts."
 
    If the output says only the flavors are missing, ask just the flavor questions.
 
