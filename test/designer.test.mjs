@@ -116,11 +116,10 @@ test('html format: delivers the HTML mockup only (no images)', () => {
   assert.equal(fs.existsSync(browserLog), false, 'browser never launched');
 });
 
-test('no format given: asks instead of guessing, without calling Codex', () => {
+test('no format given: images by default, without asking', () => {
   const r = design('a pricing page', {}, null);
-  assert.equal(r.code, 3);
-  assert.match(r.stdout, /^TANDEM_NEEDS_FORMAT/);
-  assert.equal(prompts().length, 0);
+  assert.equal(r.code, 0, r.stdout);
+  assert.match(r.stdout, /\(image\)/);
 });
 
 test('format can come from explicit wording in the request', () => {
@@ -130,7 +129,9 @@ test('format can come from explicit wording in the request', () => {
 });
 
 test('incidental words like "image upload" do not pick a format', () => {
-  assert.equal(design('a profile page with an image upload and a prototype badge', {}, null).code, 3);
+  design('a profile page with an image upload and a prototype badge', {}, null);
+  assert.match(prompts()[0].prompt, /Deliverable format: IMAGE/);
+  assert.doesNotMatch(prompts()[0].prompt, /Deliverable format: HTML/);
 });
 
 test("each design run's cost is saved in its concept folder and the project ledger", () => {
@@ -406,39 +407,94 @@ test('previewUrl is not treated as a design reference', async () => {
 const gate = (words, extra) =>
   run('design', { args: ['--format', 'image', ...words.split(' ')], extra: { FAKE_CODEX_REVIEW: DESIGN(3), ...extra } });
 
-test('empty profile: design asks for mode and flavors before spending a Codex run', () => {
+test('empty profile: design runs right away in Discover, with Tandem choosing tone and palette', () => {
   run('init');
   const r = gate('drastically improve my landing page');
-  assert.equal(r.code, 4);
-  assert.match(r.stdout, /^TANDEM_NEEDS_PROFILE/);
-  assert.match(r.stdout, /Discover is recommended/);
-  assert.match(r.stdout, /Minimal & Refined: .*See: https:\/\//);
-  assert.equal(prompts().length, 0, 'Codex was not called');
-  assert.equal(gate('a page').code, 4, 'no design.md at all also asks');
+  assert.equal(r.code, 0, r.stdout);
+  const p = prompts()[0].prompt;
+  assert.match(p, /3 distinct alternative concepts/);
+  assert.match(p, /DISCOVER \(Tandem's default\)/);
+  assert.match(p, /Brand tone and palette: decide them from the product and its market/);
+  assert.match(p, /has not described a direction\. Derive it yourself/);
+  assert.equal(gate('a page').code, 0, 'no design.md at all also runs');
 });
 
-test('profile command saves the answers, keeps the hints, and the next design runs in Discover', () => {
+test('profile command saves the answers and keeps the hints', () => {
   run('init');
   const p = run('profile', { args: ['--mode', 'discover', '--flavors', 'Bold & Creative, modern, cozy and calm'] });
   assert.equal(p.code, 0, p.stdout + p.stderr);
   assert.match(p.stdout, /Mode: discover\. Flavors: Bold & Creative, Modern & Technical\. In my words: cozy and calm/);
   const md = fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8');
-  assert.match(md, /^Mode: discover <!-- discover \(explore/m);
+  assert.match(md, /^Mode: discover <!-- discover \(Tandem proposes/m);
   assert.match(md, /^Flavors: Bold & Creative, Modern & Technical <!--/m);
   assert.match(md, /^In my words: cozy and calm <!--/m);
   const r = gate('a landing page');
   assert.equal(r.code, 0, r.stdout);
-  assert.match(prompts()[0].prompt, /3 distinct alternative concepts/);
-  assert.match(r.stdout, /Concept C:/);
+  assert.match(prompts()[0].prompt, /direction so far: "cozy and calm"; Bold & Creative/);
 });
 
-test('Direct mode with no flavors asks for flavors; Conform needs none', () => {
-  write('.tandem/design.md', '# Brief\n\n## Design direction\nMode: direct\nFlavors:\n');
-  const r = gate('a page');
-  assert.equal(r.code, 4);
-  assert.match(r.stdout, /Direct mode but names no flavors/);
+test('Conform mode keeps the brand: no market-driven palette', () => {
   run('profile', { args: ['--mode', 'conform'] });
   assert.equal(gate('a page').code, 0);
+  assert.doesNotMatch(prompts()[0].prompt, /Brand tone and palette: decide/);
+  assert.match(prompts()[0].prompt, /Keep the existing brand and tokens/);
+});
+
+test('the product definition comes from CLAUDE.md, README.md and the home page copy', () => {
+  write('CLAUDE.md', '# Acme\nA budgeting app for freelancers. Do not commit.\n');
+  write('README.md', '# Acme\nTrack invoices and taxes in one place.\n');
+  write(
+    'packages/site/index.html',
+    '<html><head><title>Acme: money, sorted</title><meta name="description" content="Budgeting for freelancers"><style>h1{}</style></head>' +
+      '<body><h1>Money, sorted.</h1><p>' + 'Know what you can spend this month, after taxes. '.repeat(6) + '</p><script>var x=1</script></body></html>'
+  );
+  const r = gate('a landing page');
+  const p = prompts()[0].prompt;
+  assert.match(p, /What this product is \(from the project's own files\)/);
+  assert.match(p, /\(CLAUDE\.md\)[\s\S]*budgeting app for freelancers/);
+  assert.match(p, /\(README\.md\)[\s\S]*Track invoices/);
+  assert.match(p, /Home page copy \(packages\/site\/index\.html\)[\s\S]*Title: Acme: money, sorted[\s\S]*Money, sorted\./);
+  assert.doesNotMatch(p, /var x=1|h1\{\}/);
+  assert.match(r.stdout, /Tandem read the product definition from: CLAUDE\.md, README\.md, packages\/site\/index\.html/);
+});
+
+test('an app shell index.html with no copy is skipped for a page with real copy', () => {
+  write('index.html', '<html><body><div id="root"></div></body></html>');
+  write('src/app/page.tsx', 'export default function Home() { return <main><h1>' + 'Ship faster with fewer meetings. '.repeat(8) + '</h1></main>; }');
+  gate('a landing page');
+  assert.match(prompts()[0].prompt, /Home page copy \(src\/app\/page\.tsx\)[\s\S]*Ship faster/);
+});
+
+test('market read, tone and palette are shown, saved, and fed to the next round', () => {
+  const out = JSON.stringify({
+    summary: 'Two takes.',
+    positioning: 'Budget apps all look like banks.',
+    concepts: [0, 1].map((i) => ({
+      name: `Concept ${i}`,
+      rationale: 'Because.',
+      direction: `Bet ${i}`,
+      tone: `Tone ${i}`,
+      palette: [{ name: 'Ink', hex: '#111111', role: 'text' }, { name: 'Moss', hex: '#3A5F3A', role: 'primary action' }],
+      spec: 'Spec.',
+      html: '<!doctype html><html><body>x</body></html>',
+    })),
+  });
+  const r = run('design', { args: ['--format', 'html', 'a', 'page,', '2', 'options'], extra: { FAKE_CODEX_REVIEW: out } });
+  assert.match(r.stdout, /Market read: Budget apps all look like banks\./);
+  assert.match(r.stdout, /Tone: Tone 0\nPalette: Ink #111111 \(text\) · Moss #3A5F3A \(primary action\)/);
+  const id = idOf(r.stdout);
+  const spec = fs.readFileSync(path.join(repo, '.tandem', 'concepts', id, 'spec.md'), 'utf8');
+  assert.match(spec, /_Tone: Tone 0_/);
+  assert.match(spec, /## Market read/);
+  run('design', { args: ['--format', 'html', 'none', 'of', 'these'], extra: { FAKE_CODEX_REVIEW: out } });
+  const p = prompts()[1].prompt;
+  assert.match(p, /The previous design round[\s\S]*- Concept 1: Bet 1; tone: Tone 1; palette: Ink #111111/);
+  assert.match(p, /Do not repeat a direction or palette from this round/);
+  const a = run('approve', { args: [id] }).stdout;
+  assert.match(a, /Saved its direction as the project's direction/);
+  const md = fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8');
+  assert.match(md, /^Mode: direct/m);
+  assert.match(md, /^In my words: Bet 0; tone: Tone 0; palette: Ink #111111/m);
 });
 
 test('profile works without an existing brief and rejects unknown modes', () => {

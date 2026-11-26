@@ -33,8 +33,8 @@ On this team:
 For example "build concept A" or "go with B, but…":
 
 1. Record it by running `node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" approve <concept-id>`. The id is printed with each concept.
-   - If the output says the project is still in **Discover** mode, ask the user once whether this concept's direction should become the project's direction.
-   - Only if they agree, set `Mode: direct` and the matching `Flavors:` in `.tandem/design.md`.
+   - Approving saves the concept's direction, tone and palette as the project's direction in `.tandem/design.md`. Tell the user in one line. Don't ask first.
+   - If the user's pick comes with changes to the look ("B, but warmer"), update the `In my words:` line in `.tandem/design.md` to match once you've built it.
 2. Build it faithfully: layout, hierarchy, states, copy, spacing and tokens. Include any changes the user asked for in the same message.
 3. **Translate, don't paste.**
    - The concept (image or HTML) is a design reference, not production code. Rebuild it with the project's existing framework, components, styles and tokens.

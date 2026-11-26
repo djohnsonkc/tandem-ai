@@ -27,7 +27,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureSet, isUp } from './screenshots.mjs';
 import { prepareReferences } from './references.mjs';
-import { FLAVOR_NAMES, flavorExamplesText, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
+import { FLAVOR_NAMES, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
+import { productGlimpse, productSection, readProductDefinition } from './product.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'review-schema.json');
@@ -340,22 +341,58 @@ const FORMAT_BRIEF = {
     'Make it responsive so it works when they resize the window.',
 };
 
-// Discover mode: each concept explores a different aesthetic direction.
+// Discover mode: each concept is a different positioning bet, with its own tone and palette.
 function discoverSection(profile, count) {
   const reg = loadRegistry();
   const vocab = FLAVOR_NAMES().map((f) => `- ${f}: ${reg.flavors[f]}`).join('\n');
-  const candidates = [...profile.flavors, ...(profile.words ? [`"${profile.words}"`] : [])];
+  const own = [...(profile.words ? [`"${profile.words}"`] : []), ...profile.flavors];
   return [
     '## Explore different directions (Discover mode)',
     count > 1
-      ? `Give each of the ${count} concepts a clearly different aesthetic direction, so the user can compare and choose. Vary hierarchy, density and interaction approach as well as visual treatment, not just colors.`
-      : 'Make the concept take a clear, nameable aesthetic direction.',
-    candidates.length
-      ? `Start from the user's candidate directions (${candidates.join(', ')}). If there are fewer than ${count}, add contrasting flavors from the vocabulary below that suit the product and audience.`
-      : 'Pick directions from the vocabulary below that suit the product and audience. They can blend two flavors.',
-    'Flavor vocabulary:\n' + vocab,
+      ? `Give each of the ${count} concepts a clearly different positioning bet (for example "the calm, trustworthy utility" vs "the confident challenger"), ` +
+        'each with its own brand tone and palette, so the user can compare and choose. Vary hierarchy, density and composition as well as color. ' +
+        'Three takes on one palette, or three palettes on one layout, fail this.'
+      : 'Make the concept take one clear, nameable positioning and aesthetic direction.',
+    own.length
+      ? `The user's direction so far: ${own.join('; ')}. Every concept must honor it and anything it rules out; vary how you interpret it.`
+      : 'The user has not described a direction. Derive it yourself from the product definition and the market read below. Do not ask the user.',
+    'Optional shorthand for naming a direction (not a menu to pick from; a direction can be none of these):\n' + vocab,
   ].join('\n');
 }
+
+// Brand tone and palette come from the product and the market it competes in, not from a default.
+function brandSection() {
+  return [
+    '## Brand tone and palette: decide them from the product and its market',
+    '- First, form a short positioning read: the product\'s category; the alternatives its users compare it with (name typical competitors or kinds of competitor from your own knowledge; you have no web access); the visual habits that category shares (colors, type, layouts that make its products look alike); and the position this product should own to be noticed and trusted by its audience.',
+    '- From that read, choose each concept\'s brand tone (its voice and feel, in a phrase) and a palette that expresses it. Give the palette as named hex values with roles: background, surface, text, muted text, primary action, accent, and success/error where the UI needs them. Add dark-theme values when the product has a dark theme. Body text and actions must meet WCAG AA contrast.',
+    '- Avoid the category\'s clichés. A palette that could belong to any competitor fails. Keep the existing palette only when the brief or request says to, or when the request is a small change that is not about the look.',
+    '- The positioning read is internal reasoning for the user. Never put competitor names into the product\'s own copy unless the product definition already does.',
+    '- If the user described the look and feel (in the request, the brief or recorded decisions), that wins: use the market read to sharpen it, never to override it.',
+  ].join('\n');
+}
+
+// The previous design round, so another round moves on instead of repeating what the user already saw.
+function lastRoundSection(root) {
+  try {
+    const last = JSON.parse(fs.readFileSync(tandemPath(root, 'concepts', 'last-round.json'), 'utf8'));
+    if (!Array.isArray(last.concepts) || !last.concepts.length) return '';
+    return [
+      '## The previous design round (already shown to the user)',
+      `Request: ${last.request}`,
+      ...last.concepts.map((c) => `- ${c.name}: ${c.direction || ''}${c.tone ? `; tone: ${c.tone}` : ''}${c.palette ? `; palette: ${c.palette}` : ''}`),
+      'If the new request is feedback on these (for example "none of these", "B but warmer"), follow it. Do not repeat a direction or palette from this round unless the user asks to keep it.',
+    ].join('\n');
+  } catch {
+    return '';
+  }
+}
+
+const paletteLine = (palette) =>
+  (Array.isArray(palette) ? palette : [])
+    .filter((p) => p && p.hex)
+    .map((p) => `${oneLine(p.name)} ${String(p.hex).trim()}${p.role ? ` (${oneLine(p.role)})` : ''}`)
+    .join(' · ');
 
 // "Drastically improve", "redesign", "from scratch": the user wants a new structure, not a restyle.
 const REDESIGN_RE =
@@ -371,11 +408,15 @@ function redesignSection() {
   ].join('\n');
 }
 
-function buildDesignPrompt({ request, count, format, decisions, ctx, guidance }) {
+function buildDesignPrompt({ request, count, format, decisions, ctx, guidance, product, lastRound }) {
   const parts = [readDesignerBrief()];
+  const p = productSection(product);
+  if (p) parts.push(p);
   const g = guidanceSection(guidance);
   if (g) parts.push(g);
+  if (guidance?.profile.mode !== 'conform') parts.push(brandSection());
   if (guidance?.profile.mode === 'discover') parts.push(discoverSection(guidance.profile, count));
+  if (lastRound) parts.push(lastRound);
   parts.push(
     '# Your task now: design concept\n' +
       `Design ${count === 1 ? 'one concept' : `${count} distinct alternative concepts`} for the request below. ` +
@@ -387,7 +428,9 @@ function buildDesignPrompt({ request, count, format, decisions, ctx, guidance })
       '## Ground yourself in the current product first (before designing anything)',
       '- Find and read the page(s) the request is about: the route or entry file, the components it renders, the styles and design tokens, and the data or content files behind it. Look at screenshots of the running app if attached.',
       '- Keep the real content: names, headings, copy, project or product entries, links, images. Restyle and restructure it freely, but do not invent sample content where real content exists. Add new copy only where the design needs it, and mark it as proposed in the spec.',
-      '- Keep the existing brand and tokens (palette, type, logo) unless the user asks for a new direction. A request for something "more visually interesting" is a redesign of the real page, not a new site.',
+      guidance?.profile.mode === 'conform'
+        ? '- Keep the existing brand and tokens (palette, type, logo). A request for something "more visually interesting" is a redesign of the real page, not a new site.'
+        : '- Keep the logo and the real content. Palette and type follow the brand tone you chose above; keep the existing ones only when the request or brief says so, or when the request is a small change that is not about the look. A request for something "more visually interesting" is a redesign of the real page, not a new site.',
       '- To show the project\'s real images in your HTML, reference them by relative path. The HTML is saved at .tandem/concepts/<id>/concept.html, so the repo file public/img/a.png is ../../../public/img/a.png. No other network or absolute paths.',
       '- In the summary, name the files you based the design on. If you could not read the project, say so plainly at the start of the summary.',
     ].join('\n')
@@ -402,13 +445,18 @@ function buildDesignPrompt({ request, count, format, decisions, ctx, guidance })
       '## What to return for each concept',
       '- name: a short, descriptive name (e.g. "Split view with sticky summary").',
       '- rationale: 2-4 sentences on why this design serves the user and the request, and its main tradeoff.',
-      '- direction: the concept\'s aesthetic direction in a few words, using the flavor names where they fit (e.g. "Warm & Approachable, dense").',
+      '- direction: the concept\'s positioning and aesthetic direction in a few words (e.g. "the calm, trustworthy utility; warm minimal").',
+      '- tone: the brand tone in one phrase (e.g. "plain-spoken and quietly confident").',
+      '- palette: the concept\'s colors as {name, hex, role}, 4-8 entries (e.g. {"name":"Ink","hex":"#14161A","role":"text"}). Use exactly these colors in the html.',
       '- spec: a buildable Markdown design spec for Claude. Cover layout and hierarchy, components, all relevant states ' +
         '(empty, loading, error, success), responsive behavior (phone and desktop), interactions, accessibility notes, ' +
         'exact copy, and design tokens (colors, spacing, type, radius). Reuse existing tokens and components by name where they exist.',
       '- html: one complete, self-contained HTML document, following the mockup rules above and the deliverable format.',
       count > 1 ? '- Make the alternatives meaningfully different approaches, not color swaps.' : '',
       '- summary: one or two sentences introducing the concept(s) to the user.',
+      guidance?.profile.mode === 'conform'
+        ? '- positioning: one sentence on how the existing brand positions the product.'
+        : '- positioning: your market read for the user in 2-3 plain sentences: the category, how its competitors tend to look, and the position these concepts take.',
     ].filter(Boolean).join('\n')
   );
   return parts.join('\n\n');
@@ -904,18 +952,8 @@ function formatFromText(text) {
   return null;
 }
 
-// Exit code when the deliverable format is unknown: the /tandem:design skill asks the user, then reruns.
-const NEEDS_FORMAT = 3;
-// Exit code when the design profile has no mode yet: the skill asks for mode and flavors, saves them, then reruns.
-const NEEDS_PROFILE = 4;
 const DISCOVER_COUNT = 3;
-
-// The profile needs the user before a design run: no mode at all, or Direct with no direction named.
-function profileGap(profile) {
-  if (!profile.mode) return 'mode';
-  if (profile.mode === 'direct' && !profile.flavors.length && !profile.words) return 'flavors';
-  return '';
-}
+const DEFAULT_FORMAT = 'image';
 
 async function design(argv) {
   const args = [...argv];
@@ -930,40 +968,30 @@ async function design(argv) {
   if (!request) return { text: 'Tandem: tell Codex what to design, e.g. /tandem:design a pricing page with 3 tiers', code: 1 };
   const root = repoRoot(process.cwd()) || process.cwd();
   const cfg = loadConfig(root);
-  const gap = skipProfile ? '' : profileGap(parseProfile(readBrief(root)));
-  if (gap) {
-    return {
-      text:
-        (gap === 'mode'
-          ? 'TANDEM_NEEDS_PROFILE: the design profile in .tandem/design.md has no Mode or Flavors yet, so Codex would only ' +
-            'polish the current look in a single concept. Ask the user for Mode (Discover is recommended for a first design: ' +
-            '3 contrasting concepts) and Flavors, '
-          : 'TANDEM_NEEDS_PROFILE: the design profile is in Direct mode but names no flavors. Ask the user for Flavors, ') +
-        'save them with `tandem.mjs profile --mode <discover|direct|conform> --flavors "<names>"`, then rerun. ' +
-        'To design without a profile this once, rerun with --no-profile.\n\n' +
-        flavorExamplesText(),
-      code: NEEDS_PROFILE,
-    };
-  }
-  format = (format || formatFromText(request) || cfg.designFormat || '').toLowerCase();
-  if (!format) {
-    return {
-      text:
-        'TANDEM_NEEDS_FORMAT: should Codex deliver this design as an IMAGE (desktop and phone PNGs) or as an HTML MOCKUP ' +
-        '(a page you open in a browser and click around)? Rerun with --format image or --format html. ' +
-        'Set "designFormat" in .tandem/config.json to stop being asked.',
-      code: NEEDS_FORMAT,
-    };
-  }
+  // Tandem never asks before a design run: images unless the request or config says otherwise, and with no
+  // profile set, Discover mode, where Codex derives the brand tone and palette from the product and its market.
+  format = (format || formatFromText(request) || cfg.designFormat || DEFAULT_FORMAT).toLowerCase();
   if (!DESIGN_FORMATS.includes(format)) return { text: `Tandem: unknown format "${format}". Use image or html.`, code: 1 };
   ensureTandemDir(root);
   const ctx = await gatherDesignContext(root, cfg, [request]);
   ctx.approved = null; // a new design shouldn't be anchored to the previously approved concept
-  ctx.guidance = guidanceFor(ctx.brief, { task: 'design', workText: request });
+  // --no-profile: keep the current look this once (one concept, no default direction).
+  ctx.guidance = guidanceFor(ctx.brief, { task: 'design', workText: request, defaultMode: skipProfile ? '' : 'discover' });
+  const product = await readProductDefinition(root, cfg, { previewUp: !!cfg.previewUrl && (await isUp(cfg.previewUrl)) });
+  ctx.product = product;
   // Discover mode explores 3 directions unless the request says how many.
   const discover = ctx.guidance.profile.mode === 'discover';
   const count = parseCount(request) ?? (discover ? DISCOVER_COUNT : 1);
-  const prompt = buildDesignPrompt({ request, count, format, decisions: readDecisions(root), ctx, guidance: ctx.guidance });
+  const prompt = buildDesignPrompt({
+    request,
+    count,
+    format,
+    decisions: readDecisions(root),
+    ctx,
+    guidance: ctx.guidance,
+    product,
+    lastRound: lastRoundSection(root),
+  });
   const result = await runCodex({ root, prompt, model: cfg.model, schemaPath: DESIGN_SCHEMA_PATH, images: contextImages(ctx) });
   const cost = estimateCost(result.usage, cfg);
   const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx) + readNote(result);
@@ -988,7 +1016,10 @@ async function design(argv) {
   if (discover && parseCount(request) == null) {
     out.push(`Discover mode: ${count} different directions. Say "1 option" in the request for a single concept.`);
   }
+  out.push(productGlimpse(product).split('\n')[0]);
   if (result.data.summary) out.push(String(result.data.summary));
+  if (result.data.positioning) out.push(`Market read: ${String(result.data.positioning).trim()}`);
+  const round = [];
   const ids = [];
   concepts.forEach((c, i) => {
     const letter = String.fromCharCode(65 + i);
@@ -997,14 +1028,26 @@ async function design(argv) {
     const dir = tandemPath(root, 'concepts', id);
     fs.mkdirSync(dir, { recursive: true });
     const direction = oneLine(c.direction);
+    const tone = oneLine(c.tone);
+    const palette = paletteLine(c.palette);
     fs.writeFileSync(
       path.join(dir, 'spec.md'),
       `# ${c.name || `Concept ${letter}`}\n\n_Request: ${request}_  \n_Format: ${kind}_` +
         (direction ? `  \n_Direction: ${direction}_` : '') +
+        (tone ? `  \n_Tone: ${tone}_` : '') +
+        (palette ? `  \n_Palette: ${palette}_` : '') +
+        (result.data.positioning ? `\n\n## Market read\n\n${String(result.data.positioning).trim()}` : '') +
         `\n\n## Rationale\n\n${c.rationale || ''}\n\n## Spec\n\n${c.spec || ''}\n`
     );
+    round.push({ name: c.name || `Concept ${letter}`, direction, tone, palette });
     const rel = (p) => path.relative(root, p).split(path.sep).join('/');
-    const lines = [`\nConcept ${letter}: ${c.name || 'Untitled'}  [id: ${id}]`, direction ? `Direction: ${direction}` : '', c.rationale || ''];
+    const lines = [
+      `\nConcept ${letter}: ${c.name || 'Untitled'}  [id: ${id}]`,
+      direction ? `Direction: ${direction}` : '',
+      tone ? `Tone: ${tone}` : '',
+      palette ? `Palette: ${palette}` : '',
+      c.rationale || '',
+    ];
     const html = path.join(dir, 'concept.html');
     fs.writeFileSync(html, c.html);
     if (format === 'image') {
@@ -1024,8 +1067,14 @@ async function design(argv) {
     ids.push(id);
     out.push(lines.filter(Boolean).join('\n'));
   });
+  try {
+    fs.writeFileSync(tandemPath(root, 'concepts', 'last-round.json'), JSON.stringify({ at: new Date().toISOString(), request, ids, concepts: round }, null, 2) + '\n');
+  } catch {
+    /* best effort */
+  }
   out.push(
-    `\nYou decide: e.g. "build concept ${ids.length > 1 ? 'B' : 'A'}", "A, but with a darker header", or ask Codex for another round.`
+    `\nYou decide: e.g. "build concept ${ids.length > 1 ? 'B' : 'A'}", "A, but warmer and with B's palette", or "none of these, more premium". ` +
+      'Feedback goes into the next round, and approving a concept makes its tone and palette the project\'s direction.'
   );
   out.push(spend);
   // The cost travels with the output: each concept folder gets the run's cost (shared if the run made several).
@@ -1067,26 +1116,32 @@ function approve(argv) {
   }
   fs.writeFileSync(file, JSON.stringify({ id, approvedAt: new Date().toISOString() }, null, 2) + '\n');
   let text = `Tandem: concept ${id} is approved. Codex reviews will compare the build against it.`;
-  // In Discover mode, picking a concept is a natural moment to commit to its direction. Never automatic.
-  const direction = (readText(tandemPath(root, 'concepts', id, 'spec.md')) || '').match(/^_Direction: (.+)_\s*$/m)?.[1];
-  if (direction && parseProfile(readBrief(root)).mode === 'discover') {
+  // Approving is the user's decision on direction: the concept's direction, tone and palette become the
+  // project's direction (Direct mode), unless the project deliberately conforms to an existing brand.
+  const spec = readText(tandemPath(root, 'concepts', id, 'spec.md')) || '';
+  const meta = (k) => spec.match(new RegExp(`^_${k}: (.+?)_\\s*$`, 'm'))?.[1] || '';
+  const direction = meta('Direction');
+  const words = [direction, meta('Tone') && `tone: ${meta('Tone')}`, meta('Palette') && `palette: ${meta('Palette')}`].filter(Boolean).join('; ');
+  if (words && parseProfile(readBrief(root)).mode !== 'conform') {
+    profile(['--mode', 'direct', '--words', words, '--replace']);
     text +=
-      `\nThis concept's direction: ${direction}. The project is still in Discover mode. ` +
-      'To make this the project\'s direction (only if the user wants that), run ' +
-      '`tandem.mjs profile --mode direct --flavors "<its flavors>"`.';
+      `\nSaved its direction as the project's direction in .tandem/design.md (Mode: direct; In my words: ${words}). ` +
+      'Later designs and reviews follow it. Edit that line, or set Mode: discover, to explore again.';
   }
   return { text, code: 0 };
 }
 
 // The Design Profile: optional sections Tandem reads to pick the design mode and curated guidance.
 const PROFILE_DIRECTION = `## Design direction
-Mode: <!-- discover (explore a few directions first) | direct (you pick the aesthetic) | conform (follow an existing brand or design system) -->
-Flavors: <!-- one or more, comma-separated: ${'FLAVORS'} -->
-In my words: <!-- optional, e.g. "calm and dense, for dispatchers working under time pressure" -->
+All optional. Left empty, Tandem reads your CLAUDE.md, README and home page, works out how the product should stand out
+in its market, and proposes the brand tone and palette itself. Approving a concept fills these in.
+Mode: <!-- discover (Tandem proposes 3 directions; the default) | direct (follow the direction below) | conform (follow an existing brand or design system) -->
+In my words: <!-- the look and feel, e.g. "calm and confident, like a well-made desk tool; warm off-white, one saturated accent for actions; no gradients" -->
+Flavors: <!-- optional shorthand: ${'FLAVORS'} -->
 `;
 
 const PROFILE_SKILLS = `## Design skills
-Tandem picks curated design guidance from the mode and flavors above. Run /tandem:skills to see what it picked and why.
+Tandem picks curated design guidance from the design direction above. Run /tandem:skills to see what it picked and why.
 Include: <!-- skill ids to always use -->
 Exclude: <!-- skill ids to never use -->
 `;
@@ -1097,7 +1152,7 @@ Codex reads this before every design and review, and so does Claude. Keep it sho
 
 ${PROFILE_DIRECTION}
 ## Product and audience
-<!-- What it is, who it's for, and the one thing users must be able to do easily. -->
+<!-- Optional: Tandem already reads CLAUDE.md, README.md and the home page. Add only what they don't say. -->
 
 ## Brand and design system
 <!-- Brand colors, fonts and logo rules, and where the design system lives (token files, a component library,
@@ -1124,11 +1179,9 @@ ${PROFILE_SKILLS}`;
 
 const withFlavors = (s) => s.replace('FLAVORS', FLAVOR_NAMES().join(', '));
 
-// init's message, plus the flavor examples while the profile still has no mode (the skill asks for flavors next).
 function init() {
   const root = repoRoot(process.cwd()) || process.cwd();
-  const text = initBrief(root);
-  return parseProfile(readBrief(root)).mode ? text : `${text}\n\n${flavorExamplesText()}`;
+  return initBrief(root);
 }
 
 function initBrief(root) {
@@ -1146,7 +1199,7 @@ function initBrief(root) {
     return `Tandem: ${rel} already exists. Added the design profile sections (${add.length === 2 ? 'Design direction, Design skills' : add[0] === PROFILE_SKILLS ? 'Design skills' : 'Design direction'}) at the end; the rest is unchanged.`;
   }
   fs.writeFileSync(brief, withFlavors(BRIEF_TEMPLATE));
-  return `Tandem: created ${rel}. Fill it in: design direction, product and audience, brand, constraints, references.`;
+  return `Tandem: created ${rel}. Every section is optional: Tandem reads the product from CLAUDE.md, README.md and the home page, and proposes the direction itself.`;
 }
 
 // Set one profile line ("Mode:", "Flavors:", "In my words:") in place, keeping any <!-- hint --> after the value.
@@ -1166,6 +1219,7 @@ function profile(argv) {
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i].replace(/^--/, '');
     if (['mode', 'flavors', 'words'].includes(k)) opts[k] = String(argv[++i] ?? '').trim();
+    if (k === 'replace') opts.replace = true; // the words replace the whole direction, clearing older flavors
   }
   const mode = (opts.mode || '').toLowerCase();
   if (opts.mode !== undefined && !MODES.includes(mode)) {
@@ -1181,11 +1235,20 @@ function profile(argv) {
   const { flavors, custom } = normalizeFlavors(opts.flavors || '');
   const words = [opts.words, ...custom].filter(Boolean).join('; ');
   const set = (name, value) => {
-    const next = setProfileLine(text, name, value);
-    if (next == null) throw new Error(`no "${name}:" line in .tandem/design.md`);
+    let next = setProfileLine(text, name, value);
+    if (next == null) {
+      // Older or hand-written briefs may lack the line: add it right under the Design direction heading.
+      const label = name.replace(/s\?$/, 's');
+      next = text.replace(/^(##\s+Design direction[^\r\n]*)$/im, `$1\n${label}: ${value}`);
+      if (next === text) throw new Error(`no "${label}:" line in .tandem/design.md`);
+    }
     text = next;
   };
   if (mode) set('Mode', mode);
+  if (opts.replace) {
+    const cleared = setProfileLine(text, 'Flavors?', '');
+    if (cleared != null) text = cleared;
+  }
   if (flavors.length) set('Flavors?', flavors.join(', '));
   if (words) set('In my words', words);
   fs.writeFileSync(file, text);

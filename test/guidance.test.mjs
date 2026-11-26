@@ -198,14 +198,14 @@ test('reviews tell the user which mode and guides Codex used', () => {
 
 // -------------------------------------------------------------- discover
 
-test('Discover mode: 3 contrasting directions by default, from the flavor vocabulary', () => {
+test("Discover mode: 3 contrasting positioning bets by default, honoring the user's direction", () => {
   brief('Mode: discover\nFlavors: Editorial');
   const r = run('design', { args: ['--format', 'html', 'a', 'landing', 'page'], extra: { FAKE_CODEX_REVIEW: DESIGN(3) } });
   const p = prompts()[0].prompt;
   assert.match(p, /3 distinct alternative concepts/);
   assert.match(p, /Explore different directions \(Discover mode\)/);
-  assert.match(p, /candidate directions \(Editorial & Sophisticated\)/);
-  assert.match(p, /- Retro & Nostalgic: /);
+  assert.match(p, /direction so far: Editorial & Sophisticated\. Every concept must honor it/);
+  assert.match(p, /not a menu to pick from[\s\S]*- Retro & Nostalgic: /);
   assert.match(r.stdout, /Discover mode: 3 different directions/);
   assert.match(r.stdout, /Concept C:/);
 });
@@ -216,22 +216,25 @@ test('Discover mode respects an explicit count', () => {
   assert.match(prompts()[0].prompt, /Design one concept/);
 });
 
-test("each concept's direction is shown and saved; approving in Discover mode offers to adopt it", () => {
+test("each concept's direction is shown and saved; approving makes it the project's direction", () => {
   brief('Mode: discover');
   const r = run('design', { args: ['--format', 'html', '2', 'options'], extra: { FAKE_CODEX_REVIEW: DESIGN(2) } });
   assert.match(r.stdout, /Direction: Warm & Approachable, dense 0/);
   const id = idOf(r.stdout);
   assert.match(fs.readFileSync(path.join(repo, '.tandem', 'concepts', id, 'spec.md'), 'utf8'), /_Direction: Warm & Approachable, dense 0_/);
   const a = run('approve', { args: [id] }).stdout;
-  assert.match(a, /This concept's direction: Warm & Approachable, dense 0/);
-  assert.match(a, /only if the user wants that/);
-  assert.match(fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8'), /Mode: discover/, 'never changed automatically');
+  assert.match(a, /Saved its direction as the project's direction in \.tandem\/design\.md \(Mode: direct; In my words: Warm & Approachable, dense 0\)/);
+  const md = fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8');
+  assert.match(md, /Mode: direct/);
+  assert.match(md, /In my words: Warm & Approachable, dense 0/);
 });
 
-test('approving outside Discover mode gives no direction prompt', () => {
-  brief('Mode: direct');
-  const a = run('approve', { args: [idOf(design('a page').stdout)] }).stdout;
+test('approving in Conform mode leaves the brand direction alone', () => {
+  brief('Mode: conform');
+  const id = idOf(run('design', { args: ['--format', 'html', 'a', 'page'], extra: { FAKE_CODEX_REVIEW: DESIGN(1) } }).stdout);
+  const a = run('approve', { args: [id] }).stdout;
   assert.doesNotMatch(a, /direction/i);
+  assert.match(fs.readFileSync(path.join(repo, '.tandem', 'design.md'), 'utf8'), /Mode: conform/);
 });
 
 // ------------------------------------------------------------------ init
@@ -245,15 +248,13 @@ test('init writes the profile sections, listing every flavor, with no mode chose
   assert.match(run('skills').stdout, /Mode: not set/);
 });
 
-test('every flavor has example sites, and init shows them until a mode is chosen', () => {
+test('every flavor has example sites; init asks nothing and lists no menu', () => {
   const reg = loadRegistry();
   assert.deepEqual(Object.keys(reg.flavorExamples).sort(), Object.keys(reg.flavors).sort());
   for (const [f, sites] of Object.entries(reg.flavorExamples)) assert.ok(sites.length, f);
   const out = run('init').stdout;
-  assert.match(out, /Modern & Technical: .*See: https:\/\/linear\.app/);
-  assert.match(out, /More to browse by style: https:\/\/siteinspire\.com/);
-  run('profile', { args: ['--mode', 'discover'] });
-  assert.doesNotMatch(run('init').stdout, /See: https/);
+  assert.match(out, /Every section is optional/);
+  assert.doesNotMatch(out, /See: https/);
 });
 
 test('init adds missing profile sections to an existing brief without changing it', () => {

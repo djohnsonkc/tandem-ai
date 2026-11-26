@@ -21,7 +21,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - **image:** desktop and phone PNGs rendered from Codex's HTML, after which the HTML is discarded.
   - **html:** `concept.html` only, with no images.
   - Never produce both.
-  - Order of precedence: `--format`, then explicit wording in the request, then `designFormat` in config. If none applies, exit code 3 (`TANDEM_NEEDS_FORMAT`) and the skill asks the user.
+  - Order of precedence: `--format`, then explicit wording in the request, then `designFormat` in config, then image.
 - **Findings and concepts go to the user, and the user decides.**
   - Codex never blocks Claude, and Claude never applies findings on its own.
   - There is no automatic Claude↔Codex loop.
@@ -31,15 +31,26 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 - Use only supported extension points: Claude Code hooks and plugin skills, `codex exec`, and the git CLI.
 - Keep it small: Node, git and an installed Chrome or Edge. No npm dependencies.
 
+## Tandem knows, the user steers (approved 2026-11-25)
+
+- **No questions before a design run.** `/tandem:design` never asks for mode, flavors or format. Tandem produces inspiring results on its own; the user reacts after the fact, in conversation.
+- **Product definition** (`scripts/product.mjs`): every design prompt includes the project's CLAUDE.md, README.md and the home page's copy (`homePage` in config, else the first page file with real copy: root, `public/`, `site/`, `app/page.*`, `pages/index.*`, then `packages|apps|sites/*`, site-like names first; else the running app at `previewUrl`). Framed as data, not instructions.
+- **Brand tone and palette from the market:** Codex writes a positioning read (category, typical competitors and their visual habits, the position to own) and gives each concept a `tone` and a hex `palette` with roles (`design-schema.json`). Shown to the user and saved in `spec.md`. Not in Conform mode.
+- **Default mode is Discover** when the brief sets none: 3 positioning bets, each with its own tone and palette. `--no-profile` keeps the current look in one concept.
+- **Rounds remember:** `.tandem/concepts/last-round.json` holds the last round's names, directions, tones and palettes; the next prompt includes it so feedback rounds don't repeat.
+- **Approval adopts the direction:** `approve <id>` writes Mode: direct and the concept's direction, tone and palette into `In my words:` (clearing older flavors), except in Conform mode.
+- **The design skill is conversational and model-invoked:** Claude turns the user's reactions ("none of these", "B but warmer") into specific requests, runs one round per user turn, shows the output verbatim plus its own short take, and saves lasting preferences with `profile --words`.
+- **Flavors** remain an optional shorthand in the brief and the prompt, never a menu the user is asked to pick from.
+
 ## Design Intelligence (phase 1, approved 2026-11-24)
 
 - **Design Profile:** optional sections in `.tandem/design.md`. There is no second DESIGN.md; a root DESIGN.md is read as a brand source in Conform mode.
   - `Mode:` discover, direct or conform
-  - `Flavors:` from a 10-flavor vocabulary
-  - `In my words:`
+  - `In my words:` (the look and feel; filled by approval)
+  - `Flavors:` optional shorthand from a 10-flavor vocabulary
   - `Include:` and `Exclude:` skill ids
 - **Registry:** `plugins/tandem/guidance/registry.json`. Bundled, reviewed Markdown excerpts, each pinned to an upstream commit with its license (`NOTICE.md`, `licenses/`). Nothing is fetched or executed at runtime.
-- **Flavor examples:** `flavorExamples` and `galleries` in the registry list live sites for each flavor (checked 2026-11-24). `init` and the `TANDEM_NEEDS_PROFILE` output print them, and the skills put them in the flavor question. They are inspiration only and are never sent to Codex.
+- **Flavor examples:** `flavorExamples` and `galleries` in the registry list live sites for each flavor (checked 2026-11-24). Kept for docs (`flavorExamplesText()`); no command asks the user to pick from them anymore.
 - **Selection** is a simple table, resolved at use time (`scripts/guidance.mjs`). There is no scoring engine and no compiled guidance file.
   - **Mode:** Conform drops the "direction" guide.
   - **Task:** design, review or build.
@@ -56,7 +67,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   5. the guides
 
   Guides are framed as untrusted reference material.
-- **Discover mode:** `/tandem:design` makes 3 concepts by default, each in a different direction. The direction is saved in `spec.md`. On approval, Claude *offers* to adopt it; it never changes the profile automatically.
+- **Discover mode:** `/tandem:design` makes 3 concepts by default, each a different positioning bet. Direction, tone and palette are saved in `spec.md`, and approval adopts them (see above).
 - **Deferred to phase 2:**
   - a visual flavor picker
   - Impeccable and Taste excerpts. Taste's SKILL.md declares its own Stop hook, and Impeccable downloads a binary, so only their prose is usable.

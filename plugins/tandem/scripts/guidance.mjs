@@ -133,10 +133,11 @@ export function selectGuides(profile, { task, workText = '', approved = false, b
   return { selected, skipped, words, motion };
 }
 
+// The user's own description leads; flavor names (older profiles) follow as shorthand.
 function flavorList(profile) {
   const reg = loadRegistry();
-  const parts = profile.flavors.map((f) => `${f} (${reg.flavors[f]})`);
-  if (profile.words) parts.push(`in the user's words: "${profile.words}"`);
+  const parts = profile.words ? [`in the user's words: "${profile.words}"`] : [];
+  parts.push(...profile.flavors.map((f) => `${f} (${reg.flavors[f]})`));
   return parts.join('; ');
 }
 
@@ -160,8 +161,10 @@ export function modeText(profile, task) {
     if (task === 'review') lines.push('- Flag places where the UI drifts from this direction.');
   } else if (profile.mode === 'discover') {
     lines.push(
-      'Design mode: DISCOVER. The user is still exploring aesthetic directions' +
-        (flavorList(profile) ? `; candidates: ${flavorList(profile)}.` : '.')
+      (profile.auto
+        ? "Design mode: DISCOVER (Tandem's default). The user has not set a direction, so you choose the brand tone and palette from the product and its market"
+        : 'Design mode: DISCOVER. The user is still exploring aesthetic directions') +
+        (flavorList(profile) ? `; the user's direction so far: ${flavorList(profile)}.` : '.')
     );
     if (task !== 'design') lines.push('- Until the user commits to one, follow the approved concept if there is one, and otherwise the existing look.');
   }
@@ -190,8 +193,14 @@ export function renderGuidance(profile, sel, task) {
 }
 
 // One call for prompt builders: { text, sel, profile }.
+// opts.defaultMode: the mode to use when the brief sets none (design runs default to discover, so Tandem
+// decides the direction itself instead of asking the user).
 export function guidanceFor(brief, opts) {
   const profile = parseProfile(brief);
+  if (!profile.mode && opts.defaultMode) {
+    profile.mode = opts.defaultMode;
+    profile.auto = true;
+  }
   const sel = selectGuides(profile, opts);
   return { profile, sel, text: renderGuidance(profile, sel, opts.task) };
 }

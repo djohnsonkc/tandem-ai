@@ -1,60 +1,78 @@
 ---
-description: Ask Codex (the designer) for a UI design concept, delivered as an image or an HTML mockup, before Claude builds it
-argument-hint: "<what to design> [as an image | as an HTML mockup] (say '2 options' for alternatives, '1 option' in Discover mode for one; paste GitHub or website URLs as references)"
-disable-model-invocation: true
-allowed-tools: Bash(node:*) AskUserQuestion
+description: Tandem design. Codex (the designer) proposes UI design concepts, with a brand tone and palette it derives from the product and its market, and Claude talks them through with the user until one is approved. Use whenever the user wants design ideas, a new look, a color palette or brand direction, a redesign, a new screen designed before it's built, or reacts to Tandem concepts ("none of these", "B but warmer", "go with A").
+argument-hint: "<what to design, or your reaction to the last concepts> (say '1 option' for a single concept, 'as an HTML mockup' to click around; paste URLs as references)"
+allowed-tools: Bash(node:*) Read
 ---
 
-My design request:
+# Tandem design
+
+Codex is the designer, you (Claude) are the developer, and the user is the art director. In this skill you are the user's design partner in conversation. Tandem and Codex do the design work. Your job is to turn what the user says into sharp design requests, show the results clearly, and carry their reactions into the next round, until they approve a concept you can build.
+
+The user's latest words, if this came in as a command:
 
 ```
 $ARGUMENTS
 ```
 
-1. Run this with the Bash tool, passing my request on stdin exactly as written. Set the timeout to 600000 ms, because design takes a few minutes:
+## Principles
 
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" design <<'TANDEM_REQUEST'
-   $ARGUMENTS
-   TANDEM_REQUEST
-   ```
+- **Don't ask before designing.** Tandem already knows the product. It reads the project's CLAUDE.md, README and home page, works out how the product should stand out from its competitors, and picks the brand tone and palette itself. Produce something good first. The user steers after seeing it.
+- **One Codex run per user turn.** Each run takes a few minutes and costs about $0.15–0.25. Never chain runs on your own initiative, and never rerun just because you dislike a result. Show it and say what you think.
+- **The user decides.** Never build, approve or change the design profile unless the user's words call for it.
+- **Never claim a design was produced** when the run failed. Show the exact error.
 
-   Tandem checks what it needs from me before it spends a design run. Codex has not run yet when the output starts with `TANDEM_NEEDS_PROFILE` or `TANDEM_NEEDS_FORMAT`.
+## 1. Write the request
 
-2. If the output starts with `TANDEM_NEEDS_PROFILE`, ask me with AskUserQuestion, in one call:
-   - **Mode** (single choice), in this order:
-     - **Discover (Recommended)**: 3 concepts in clearly different directions, so I can compare.
-     - **Direct**: I pick the aesthetic with the flavors below.
-     - **Conform**: follow my existing brand or design system closely.
-   - **Flavors** (multi-select), split into three questions, grouped like this:
-     - Minimal & Refined, Modern & Technical, Functional & Professional, Editorial & Sophisticated
-     - Warm & Approachable, Organic & Natural, Premium & Elegant, Retro & Nostalgic
-     - Bold & Creative, Playful & Expressive
+Tandem passes your request to Codex word for word, so make it specific. Build it from the user's words plus what this conversation already established:
 
-     Say flavors are optional in Discover and Conform, that I can combine them, and that I can describe my own with "Other".
-   - The output ends with each flavor's look and example sites. Put both in that flavor option's description, with the full URLs, such as "Crisp grids, sharp sans type, data-forward. See: https://linear.app, https://vercel.com".
-   - Before the questions, print the flavor list with its example links and the gallery links as plain text. That way I can open them while the questions are up. Add one line: "Not sure? Pick Discover and compare 3 real concepts."
+- **What to design:** the page or screen, and its file or route if you know it.
+- **What the user wants:** their words, kept close to verbatim, plus any taste they've expressed ("more premium", "like Linear's restraint").
+- **What to keep and what to change:** for example, "keep the hero copy and demo; change palette and type".
+- **What's ruled out:** things the user rejected or dislikes ("no purple", "no huge three-line headline"), and why if they said.
+- **References:** any URLs the user gave, each with a note on what to take from it.
+- **Count:** leave it out to get 3 contrasting directions. Say "1 option" when refining a single concept.
+- **Format:** images by default. Add "as an HTML mockup" if the user wants to click around or see hover and dark mode.
 
-   If the output says only the flavors are missing, ask just the flavor questions.
+Turning reactions into requests:
 
-   Then save my answers, quoting the values exactly:
+| The user says | Request to send |
+|---|---|
+| "show me some palette ideas for the site" | `New color palette and brand tone for the landing page (packages/site). Keep the layout and copy. 3 directions.` |
+| "none of these" / "these are disappointing" | `None of the last round worked for the user: <what they disliked, in their words>. Take 3 clearly different positioning bets from the last round. Keep <what's fixed>.` If they gave no reason, still send it: Tandem shows Codex the previous round so it won't repeat it. |
+| "B, but warmer and less corporate" | `Refine concept B (<id>): keep its layout and type; warmer palette, friendlier tone, less corporate. 1 option.` |
+| "A's palette with C's layout" | `Combine concept A's palette (<hex list from A>) with concept C's layout (<id>). 1 option.` |
+| "something like stripe.com but green" | `<target>. Look and feel like https://stripe.com (polish, gradients restrained), green-led palette. 3 directions.` |
 
-   ```
-   node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" profile --mode <discover|direct|conform> --flavors "<chosen flavor names, comma-separated>" --words "<my own description, if any>"
-   ```
+Copy the ids and hex values from the last result so Codex can find them exactly.
 
-   Leave out `--flavors` or `--words` when I gave none. Then rerun step 1.
-   - If I picked Direct but no flavors and no description, ask once more for flavors. Direct needs a direction.
-   - If I say to skip the questions, don't save anything. Rerun step 1 with `--no-profile` added right after `design`, and tell me in one line that this keeps my current look in a single concept.
+## 2. Run Tandem
 
-3. If the output starts with `TANDEM_NEEDS_FORMAT`, ask me with AskUserQuestion which format I want:
-   - **Image**: desktop and phone pictures of the design.
-   - **HTML mockup**: a page I open in a browser and click around.
+Run with the Bash tool, the request on stdin, timeout 600000 ms:
 
-   Then rerun step 1 with `--format image` or `--format html` added right after `design`. Keep any `--no-profile` from before.
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" design <<'TANDEM_REQUEST'
+<the request>
+TANDEM_REQUEST
+```
 
-4. Show me the result **verbatim**, keeping concept letters, ids and file paths.
+Add `--format html` right after `design` for an HTML mockup. Add `--no-profile` only if the user wants their current look kept exactly, in one concept.
 
-5. **Stop and wait.** Don't build anything yet. I'll pick a concept, ask for changes, or ask Codex for another round.
+## 3. Show the result
 
-6. If the design did not run, show me the exact error. Don't claim a design was produced.
+1. Show Tandem's output **verbatim**: the market read, concept letters, ids, directions, tones, palettes and file paths. Link the files as markdown links relative to the workspace.
+2. Read each concept's `desktop.png` with the Read tool, so you've actually seen it.
+3. Then give your own short take, two to four lines: which concept you'd pick for this product and why, and anything that looks off (contrast, crowding, copy that breaks the project's rules). Be honest. If none is good, say so and suggest a direction for the next round.
+4. End with one line on what the user can say next, for example: *"Pick one to build, mix them ('A's palette, C's layout'), or tell me what to change."*
+
+Then **stop and wait** for the user.
+
+## 4. Act on the reply
+
+- **Feedback, a mix, or "none of these":** write the next request (section 1) and run again. Don't ask a clarifying question unless the feedback could mean opposite things.
+- **A lasting preference** ("we're never doing purple", "always minimal"): save it so every later design and review follows it, and say so in one line:
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" profile --words "<the preference, in the user's words>"
+  ```
+  The value replaces the current `In my words:` line, so include what is already there and still holds (read `.tandem/design.md` first).
+- **A pick** ("build B", "go with A"): follow the Tandem developer skill. It runs `tandem.mjs approve <id>`, which saves the concept's direction, tone and palette as the project's direction, and then builds it. Tell the user in one line that the direction was saved.
+- **A question about a concept** (why this palette, what a token is for): answer from the concept's `spec.md`. No new run needed.

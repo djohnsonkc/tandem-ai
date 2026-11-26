@@ -197,17 +197,19 @@ You can also paste a URL straight into a request: `/tandem:design an onboarding 
 
 ## Design direction and curated guidance
 
-If you set a design direction, Tandem gives Codex and Claude the **same** short design guidance, chosen for that direction. `/tandem:init` asks you for it, and if the mode is still empty, `/tandem:design` asks before it runs Codex. Discover is recommended for a first design. Your answers are saved, so you're asked only once. To skip the questions for one run, say so: Tandem then keeps your current look in a single concept.
+**Tandem doesn't ask you anything before it designs.** It reads your project's CLAUDE.md, README and home page to learn what the product is and who it's for. Then it works out how the product should stand out from its competitors and proposes a brand tone and a color palette for each concept, along with a short market read. You steer afterwards, in plain conversation: "none of these", "B but warmer", "A's palette with C's layout". Each round knows what the last one showed, and approving a concept saves its tone and palette as the project's direction.
 
-**1. Pick a mode** in `.tandem/design.md`, or let `/tandem:init` or `/tandem:design` ask you:
+Everything below is optional. Codex and Claude get the **same** short design guidance, chosen for the direction.
+
+**1. Mode** in `.tandem/design.md` (Discover by default):
 
 | Mode | What it means | What happens |
 |---|---|---|
-| **Discover** | Explore before committing | `/tandem:design` makes **3 concepts, each in a different direction**. Say "1 option" to get just one. When you pick a concept, Claude asks whether to make its direction the project's direction. |
-| **Direct** | You choose the look | Codex designs in your flavors and gets guidance on making distinctive, non-templated choices. |
+| **Discover** (default) | Explore before committing | `/tandem:design` makes **3 concepts, each a different positioning bet** with its own tone and palette. Say "1 option" to get just one. Approving one switches the project to Direct with that direction. |
+| **Direct** | Follow one direction | Codex designs in the direction in `In my words:` and gets guidance on making distinctive, non-templated choices. |
 | **Conform** | Follow your existing brand or design system | Codex builds from your existing tokens and components, names which ones it reuses, and flags gaps for you. Tandem leaves out any guidance that pushes a new look. |
 
-**2. Pick flavors** (optional, and you can combine them):
+**2. Describe the look in your own words** (optional). Approving a concept fills this in for you. Flavor names are an optional shorthand:
 - Minimal & Refined
 - Modern & Technical
 - Warm & Approachable
@@ -219,13 +221,10 @@ If you set a design direction, Tandem gives Codex and Claude the **same** short 
 - Organic & Natural
 - Retro & Nostalgic
 
-You can also describe the look in your own words. Short names work too ("Flavors: warm, technical").
-
 ```
 ## Design direction
 Mode: direct
-Flavors: Warm & Approachable, Functional & Professional
-In my words: calm and dense, for nurses on long shifts
+In my words: calm and dense, for nurses on long shifts; warm off-white, one saturated accent for actions; no gradients
 ```
 
 **3. Tandem picks the guidance.** It bundles short excerpts from three published design guides:
@@ -260,7 +259,7 @@ Each design comes in **one** format, chosen by you:
 | "…**as an HTML mockup**" (or "as a clickable mockup", "as a prototype") | `concept.html`: open it in a browser, click and resize | Judging interactions and flow |
 
 - **Only explicit phrasing counts**, so "a profile page with an image upload" won't pick a format by accident.
-- **Choosing the format:** if your request doesn't say which, Claude asks. To set a project default, use `"designFormat": "image"` or `"html"` in `.tandem/config.json`. Your wording in a request still wins.
+- **Choosing the format:** images unless your request says otherwise. To set a project default, use `"designFormat": "image"` or `"html"` in `.tandem/config.json`. Your wording in a request still wins.
 - **How images are made:** Codex designs the comp as HTML, Tandem renders it in headless Edge or Chrome, and then the HTML is discarded. If rendering fails, Tandem keeps the HTML and tells you.
 - **Generated artwork isn't supported yet.** Codex also has built-in image generation (mood boards, illustrations, hero art), but OpenAI hasn't documented how `codex exec` saves those images, so Tandem doesn't capture them until a live test confirms it. Image generation also uses your plan's allowance 3–5× faster.
 
@@ -268,8 +267,8 @@ Each design comes in **one** format, chosen by you:
 
 | Command | What it does |
 |---|---|
-| `/tandem:init` | Creates the project design brief, `.tandem/design.md`, or adds the design-profile sections to an existing one. Then it asks you about mode, flavors and audience (you can skip). |
-| `/tandem:design <what> [as an image \| as an HTML mockup]` | Codex designs a concept: a spec plus images or an HTML mockup. If no mode is set yet, it asks for mode and flavors first. Say "2 options" for alternatives. Discover mode makes 3 by default. Words like "redesign", "drastically" or "from scratch" tell Codex the current layout is not a constraint. |
+| `/tandem:init` | Creates the project design brief, `.tandem/design.md`, or adds the design-profile sections to an existing one. Every section is optional. |
+| `/tandem:design <what> [as an HTML mockup]` | Codex designs concepts, each with a tone, a palette and a spec, plus images or an HTML mockup. No questions first. You can also just talk: "show me palette ideas for the site", "none of these, more premium". Discover mode makes 3 by default. Words like "redesign", "drastically" or "from scratch" tell Codex the current layout is not a constraint. |
 | `/tandem:skills [include\|exclude <id> \| reset]` | Shows your design profile and which curated design guidance Codex and Claude get, and why. You can override the selection here. |
 | `/tandem:review [focus]` | Codex reviews the UI of all uncommitted UI changes now. |
 | `/tandem:findings` | Shows the last review again. |
