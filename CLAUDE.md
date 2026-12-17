@@ -12,6 +12,72 @@ It replaces the old manual loop of copying Claude's work into ChatGPT in the bro
 
 Naming: the product is **Tandem AI**. The plugin id, command prefix and project folder are `tandem` (`/tandem:design`, `.tandem/`). The name was chosen to leave room for broader multi-agent collaboration later, but build only what the user asks for now.
 
+## Collaborative design (approved 2026-12-17, in progress)
+
+The goal: Claude and Codex talk to each other directly, so the user never relays feedback between them, and the user steps in only to decide. This section overrides anything older in this file that conflicts with it. Sections below that describe current behavior stay accurate until each step ships.
+
+- **Roles:**
+  - **Claude and Codex are both designers.** They plan and judge concepts as equals.
+  - **Codex renders the mockups.** Claude builds the approved design.
+  - **The user decides.** Codex stays read-only.
+  - During design, Claude only writes to `.tandem/` through Tandem.
+- **Conversation channel:**
+  - `tandem.mjs talk` sends Claude's message to Codex and returns Codex's reply, with a status of `continue`, `agree` or `needs-user`.
+  - Codex keeps one session per design cycle (`codex exec resume`; to verify), so it reads the repo once. If resume can't be used, Tandem resends the conversation instead.
+  - Claude drives the loop within its own turn and posts a one-line update per exchange.
+  - The full conversation is saved to `.tandem/conversations/<cycle>.md`.
+- **Limits per stage:**
+  - **3 round trips** (Claude message plus Codex reply) or **$0.50** of combined estimated cost, whichever comes first.
+  - Configurable as `maxRoundTrips` and `maxStageCostUsd`.
+  - On a limit, the user gets the card with whatever is still unresolved.
+  - Either agent can stop early with `needs-user` and a specific question.
+- **Flow:**
+  0. **Design skill (optional, asked once per project):**
+     - The user can paste a GitHub URL of a design skill.
+     - Tandem shallow-clones it, pins it to the current commit, shows its name, commit, size and license, and records `Design skill: <url>@<sha>` in `.tandem/design.md`.
+     - Only `SKILL.md` text is used, capped at about 2,500 words and framed as reference material. Scripts and hooks are never run.
+     - It replaces the `frontend-design` direction guide for ideation.
+     - Public repos only.
+  1. **Plan:**
+     - Claude and Codex converse until they agree on one plan: positioning, audience, ambition, and 3 directions with tone and palette.
+     - Each one's contributions and any open disagreements are kept visible, never quietly settled.
+  2. **Plan card:** the user chooses **Approve / Adjust / Reject**.
+     - **Adjust:** the user's note goes into the conversation, and Claude and Codex continue.
+     - **Reject:** the reason is saved so later rounds avoid it, and Tandem waits.
+  3. **Mockups:** Codex renders **3 desktop mockups (PNG only)** from the approved plan. Each mockup's HTML is kept as `source.html`, as source and not as a deliverable.
+  4. **Concept conversation:**
+     - Claude and Codex discuss the 3 mockups.
+     - They may agree to redo one, within the limits, before showing the user.
+     - The concept card shows their joint recommendation, each one's pick and why, and any disagreements.
+  5. **Selection:**
+     - When the user selects a mockup, Tandem renders its phone view from `source.html` (no Codex run).
+     - The user then refines it (they converse again, 1 option) or approves it, and Claude builds it.
+- **When the discussion runs:** only for new designs and redesigns. Refinements of an existing round go straight to a 1-option mockup.
+- **Formats:** image only. `--format html` and `designFormat` are removed.
+- **Costs for both agents:**
+  - **Ledger:** every Codex run and every Claude turn inside a design cycle is recorded in `costs.csv`, with `agent` (codex or claude) and `cycle` columns.
+  - **How Claude's tokens are read:** from the hook input's `transcript_path`. Each response carries `message.model` and `message.usage`, and is counted once by request id.
+  - **Prices:** Claude's are in `prices.json`. Estimates are at API rates, and fast mode is priced separately.
+  - **If parsing fails:** "Claude cost unavailable" and carry on.
+  - **Display:** every card shows a running total per agent and an estimate for the next step. `/tandem:usage` splits totals by agent.
+- **Build order:**
+  1. this file (done 2026-12-17)
+  2. cost tracking for both agents (done 2026-12-17)
+  3. step 0 (design skill)
+  4. the `talk` channel and the plan stage
+  5. mockups and the concept conversation
+  6. the phone view on selection
+
+**Superseded by this section:**
+- "Codex is the designer, Claude is the developer"
+- "no automatic Claude↔Codex loop"
+- "no questions before a design run"
+- one Codex run per user turn
+- the html format
+- discarding the HTML
+- phone PNGs in every round
+- the phase-3 deferral of user-registered skills (step 0 brings it forward)
+
 ## Direction (approved 2026-11-23/24)
 
 - Build a Claude Code plugin, not a VS Code extension, IDE or separate chat UI. Don't change the user's Claude Code experience; only augment it.
@@ -88,11 +154,12 @@ Out of scope unless the user asks: a VS Code extension, an embedded live preview
   - `references.mjs`: GitHub clones and website screenshots.
   - `guidance.mjs`: parses the design profile, selects the curated guides and renders the guidance text.
   - `review-schema.json` and `design-schema.json`: the formats Codex must return.
-  - `prices.json`: per-model prices for cost estimates.
+  - `claude-usage.mjs`: Claude's tokens per turn, read from the hook's `transcript_path` and priced.
+  - `prices.json`: per-model prices for cost estimates (Codex models, and Claude models under `claude`).
 - What Tandem writes in each user project's `.tandem/` folder:
   - Worth committing: `design.md` (the brief), `decisions.md`, `concepts/<id>/` (`spec.md`, `cost.json`, plus either `desktop.png` and `phone.png`, or `concept.html`), `concepts/approved.json` and `costs.csv` (the cost ledger: one row per Codex run, including failed runs that used tokens).
   - `.tandem/` is left out of the Stop hook's working-tree snapshot, so Tandem's own writes never trigger or repeat a review.
-  - Ignored by git: `refs/` and `shots/`.
+  - Ignored by git: `refs/`, `shots/` and `cycle.json` (the current design cycle and its running totals).
   - Never sent to Codex as part of a UI diff.
 
 ## How it works

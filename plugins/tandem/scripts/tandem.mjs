@@ -14,7 +14,8 @@
 //   findings      Print the most recent review again (used by /tandem:findings).
 //   init          Create .tandem/design.md (project design brief) if missing.
 //   auto on|off|status   Toggle automatic review for the current project.
-//   usage         Codex token spend totals (today / 7 days / 30 days / all time).
+//   usage         Token spend totals per agent (today / 7 days / 30 days / all time).
+//   cycle [status|new|end]   The current design cycle and what it has cost so far, per agent.
 //   skills        Show the design profile and which curated design guidance each agent gets, and why.
 //   guidance [--for design|review|build]   Print that guidance (Claude reads it before building UI).
 //
@@ -29,6 +30,7 @@ import { captureSet, isUp } from './screenshots.mjs';
 import { prepareReferences } from './references.mjs';
 import { FLAVOR_NAMES, guidanceFor, loadRegistry, MODES, normalizeFlavors, parseProfile, skillsReport, TASKS } from './guidance.mjs';
 import { productGlimpse, productSection, readProductDefinition } from './product.mjs';
+import { readClaudeUsage, summarizeClaudeUsage, transcriptSize } from './claude-usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA_PATH = path.join(HERE, 'review-schema.json');
@@ -189,7 +191,11 @@ const readDesignerBrief = () => readText(DESIGNER_PATH, 40000) || '';
 function ensureTandemDir(root) {
   fs.mkdirSync(tandemPath(root), { recursive: true });
   const gi = tandemPath(root, '.gitignore');
-  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Tandem caches: reference repos and app screenshots\nrefs/\nshots/\n');
+  if (!fs.existsSync(gi)) {
+    fs.writeFileSync(gi, '# Tandem caches and local state: reference repos, app screenshots, the current design cycle\nrefs/\nshots/\ncycle.json\n');
+  } else if (!/^cycle\.json\s*$/m.test(fs.readFileSync(gi, 'utf8'))) {
+    fs.appendFileSync(gi, 'cycle.json\n');
+  }
 }
 
 function readApproved(root) {
@@ -687,12 +693,15 @@ function logUsage(entry) {
   }
 }
 
-// Per-project cost ledger: one row per Codex run in .tandem/costs.csv (opens in a spreadsheet).
+// Per-project cost ledger in .tandem/costs.csv (opens in a spreadsheet): one row per Codex run, and one per
+// Claude turn inside a design cycle. 'agent' and 'cycle' were added later, at the end, so older ledgers keep
+// working: their header is upgraded in place and their old rows just leave those fields blank.
 const LEDGER_FILE = 'costs.csv';
 const LEDGER_COLUMNS = [
   'date', 'run', 'status', 'outputs', 'model', 'priced_as',
-  'input_tokens', 'cached_input_tokens', 'output_tokens', 'est_cost_usd', 'request',
+  'input_tokens', 'cached_input_tokens', 'output_tokens', 'est_cost_usd', 'request', 'agent', 'cycle',
 ];
+const AGENTS = ['codex', 'claude'];
 
 function csvField(v) {
   const s = String(v ?? '');
@@ -701,31 +710,182 @@ function csvField(v) {
 
 const fmtUsd = (cost) => (cost == null ? '' : cost.toFixed(4));
 
-// Records one Codex run in the global usage log and the project's ledger. Never throws.
-function recordRun({ root, kind, session, ok, usage, cost, cfg, outputs = [], request = '' }) {
-  logUsage({ kind, session, root, ok, usage, costUsd: cost });
-  if (!root || (!ok && !usage)) return; // nothing spent, nothing to record
+// Writes the header to a new ledger, or upgrades an older ledger's header to the current columns.
+function ensureLedgerHeader(file) {
+  const header = LEDGER_COLUMNS.join(',');
+  if (!fs.existsSync(file)) {
+    fs.writeFileSync(file, header + '\n');
+    return;
+  }
+  const text = fs.readFileSync(file, 'utf8');
+  const nl = text.indexOf('\n');
+  const first = (nl < 0 ? text : text.slice(0, nl)).replace(/\r$/, '');
+  if (first !== header && header.startsWith(first + ',')) fs.writeFileSync(file, header + (nl < 0 ? '\n' : text.slice(nl)));
+}
+
+// Records one run (a Codex run, or a Claude turn in a design cycle) in the global usage log, the project's
+// ledger and, when it belongs to a design cycle, that cycle's running totals. Never throws.
+function recordRun({ root, kind, session, ok, usage, cost, cfg, outputs = [], request = '', agent = 'codex', cycle = '', model = '', priced = '', status = '' }) {
+  logUsage({ kind, agent, session, root, ok, usage, costUsd: cost, cycle: cycle || undefined });
+  if (!root || (!ok && !usage && !status)) return; // nothing spent, nothing to record
   try {
     ensureTandemDir(root);
     const file = tandemPath(root, LEDGER_FILE);
     const row = {
       date: new Date().toISOString(),
       run: kind,
-      status: ok ? 'ok' : 'failed',
+      status: status || (ok ? 'ok' : 'failed'),
       outputs: outputs.join(' '),
-      model: cfg.model || 'codex default',
-      priced_as: pricedAs(cfg),
+      model: model || cfg.model || 'codex default',
+      priced_as: priced || pricedAs(cfg),
       input_tokens: usage?.input ?? '',
       cached_input_tokens: usage?.cachedInput ?? '',
       output_tokens: usage?.output ?? '',
       est_cost_usd: fmtUsd(cost),
       request: String(request).replace(/\s+/g, ' ').trim().slice(0, 200),
+      agent,
+      cycle,
     };
-    const header = fs.existsSync(file) ? '' : LEDGER_COLUMNS.join(',') + '\n';
-    fs.appendFileSync(file, header + LEDGER_COLUMNS.map((c) => csvField(row[c])).join(',') + '\n');
+    ensureLedgerHeader(file);
+    fs.appendFileSync(file, LEDGER_COLUMNS.map((c) => csvField(row[c])).join(',') + '\n');
   } catch {
     /* best effort: a ledger problem must never break a run */
   }
+  if (cycle) addToCycle(root, cycle, agent, usage, cost, !!status);
+}
+
+// ---------------------------------------------------------------- design cycles
+// A design cycle groups every step of one design, from the first /tandem:design run until the user approves
+// a concept (or starts over), so each step can show what the design has cost so far, per agent.
+// .tandem/cycle.json holds the current cycle and its running totals. It is local state, ignored by git;
+// the ledger's 'cycle' column is the lasting record.
+
+const CYCLE_FILE = 'cycle.json';
+
+function readCycle(root) {
+  try {
+    const c = JSON.parse(fs.readFileSync(tandemPath(root, CYCLE_FILE), 'utf8'));
+    return c && c.id && c.status === 'active' ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCycle(root, c) {
+  try {
+    ensureTandemDir(root);
+    fs.writeFileSync(tandemPath(root, CYCLE_FILE), JSON.stringify(c, null, 2) + '\n');
+  } catch {
+    /* best effort */
+  }
+}
+
+function emptyTotals() {
+  return Object.fromEntries(AGENTS.map((a) => [a, { runs: 0, usage: null, cost: 0, costUnknown: false }]));
+}
+
+function startCycle(root) {
+  const now = new Date();
+  const id = 'c-' + now.toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const c = { id, status: 'active', startedAt: now.toISOString(), totals: emptyTotals() };
+  writeCycle(root, c);
+  return c;
+}
+
+function addToCycle(root, id, agent, usage, cost, unknown = false) {
+  const c = readCycle(root);
+  if (!c || c.id !== id) return;
+  c.totals = { ...emptyTotals(), ...(c.totals || {}) };
+  const t = c.totals[agent] || (c.totals[agent] = { runs: 0, usage: null, cost: 0, costUnknown: false });
+  t.runs += 1;
+  t.usage = addUsage(t.usage, usage);
+  if ((usage || unknown) && cost == null) t.costUnknown = true;
+  t.cost += cost || 0;
+  writeCycle(root, c);
+}
+
+function endCycle(root) {
+  const c = readCycle(root);
+  if (!c) return null;
+  c.status = 'closed';
+  c.endedAt = new Date().toISOString();
+  writeCycle(root, c);
+  return c;
+}
+
+const fmtUsdShort = (c) => (c < 0.01 ? `$${c.toFixed(3)}` : `$${c.toFixed(2)}`);
+
+// "Codex $0.17 · Claude $0.06 · total $0.23". Claude's share covers turns that have ended; the current
+// turn is added when it ends.
+function cycleTotalsLine(c) {
+  if (!c) return '';
+  const t = { ...emptyTotals(), ...(c.totals || {}) };
+  const part = (a, label) => {
+    const x = t[a];
+    if (!x.runs) return `${label} $0.00`;
+    return `${label} ${fmtUsdShort(x.cost)}${x.costUnknown ? ' + unpriced' : ''}`;
+  };
+  const total = AGENTS.reduce((s, a) => s + (t[a].cost || 0), 0);
+  const unknown = AGENTS.some((a) => t[a].costUnknown);
+  return `${part('codex', 'Codex')} · ${part('claude', 'Claude')} · total ${fmtUsdShort(total)}${unknown ? ' + unpriced' : ''}`;
+}
+
+function cycleCommand(argv) {
+  const root = repoRoot(process.cwd()) || process.cwd();
+  const sub = (argv[0] || 'status').toLowerCase();
+  if (sub === 'new') {
+    const prev = endCycle(root);
+    const c = startCycle(root);
+    return {
+      text: `Tandem: started design cycle ${c.id}.` + (prev ? ` Closed ${prev.id} (${cycleTotalsLine(prev)}).` : ''),
+      code: 0,
+    };
+  }
+  if (sub === 'end') {
+    const c = endCycle(root);
+    return { text: c ? `Tandem: closed design cycle ${c.id}: ${cycleTotalsLine(c)}.` : 'Tandem: no design cycle is active.', code: 0 };
+  }
+  if (sub === 'status') {
+    const c = readCycle(root);
+    return {
+      text: c
+        ? `Tandem: design cycle ${c.id} (since ${c.startedAt.slice(0, 16).replace('T', ' ')} UTC). So far: ${cycleTotalsLine(c)}. Estimated at API rates.`
+        : 'Tandem: no design cycle is active. One starts with the next /tandem:design run.',
+      code: 0,
+    };
+  }
+  return { text: 'usage: tandem.mjs cycle [status|new|end]', code: 2 };
+}
+
+// Claude's tokens for the turn that just ended, recorded when a design cycle is active. Claude's work
+// outside design cycles (building, reviews, unrelated tasks) is not charged to a design.
+function recordClaudeTurn(input, state) {
+  const file = input.transcript_path || state.transcriptPath;
+  if (!file || !state.root) return;
+  const from = state.transcriptOffset ?? null;
+  const size = transcriptSize(file);
+  state.transcriptPath = file;
+  state.transcriptOffset = size; // a second Stop in the same turn must not count these tokens again
+  const cycle = readCycle(state.root);
+  if (!cycle || from == null || size == null || size <= from) return;
+  const cfg = loadConfig(state.root);
+  const read = readClaudeUsage(file, from);
+  if (read && !read.groups.length) return; // no Claude responses this turn (e.g. interrupted)
+  const summary = summarizeClaudeUsage(read, loadPrices().claude);
+  if (!summary) {
+    recordRun({
+      root: state.root, kind: 'claude-turn', agent: 'claude', cycle: cycle.id, session: input.session_id, ok: false,
+      usage: null, cost: null, cfg, model: 'Claude cost unavailable', priced: '', status: 'unavailable',
+      request: state.recentPrompts?.[state.recentPrompts.length - 1] || '',
+    });
+    return;
+  }
+  const models = summary.models.join(' + ');
+  recordRun({
+    root: state.root, kind: 'claude-turn', agent: 'claude', cycle: cycle.id, session: input.session_id, ok: true,
+    usage: summary.usage, cost: summary.cost, cfg, model: models, priced: models,
+    request: state.recentPrompts?.[state.recentPrompts.length - 1] || '',
+  });
 }
 
 // ---------------------------------------------------------------- formatting
@@ -809,6 +969,9 @@ async function hookPrompt(input) {
     recentPrompts: recent,
     lastReviewedTree: null,
     lastReviewDelivered: true,
+    // Where this turn starts in the transcript, so the Stop hook can count Claude's tokens for the turn.
+    transcriptPath: input.transcript_path || prev.transcriptPath || null,
+    transcriptOffset: transcriptSize(input.transcript_path),
   });
   if (!context) return null; // print nothing
   return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } };
@@ -817,6 +980,12 @@ async function hookPrompt(input) {
 async function hookStop(input) {
   const state = readState(input.session_id);
   if (!state?.root) return null;
+  try {
+    recordClaudeTurn(input, state);
+  } catch {
+    /* cost tracking must never stop a review */
+  }
+  writeState(input.session_id, state);
   const cfg = loadConfig(state.root);
   if (!cfg.autoReview) return null;
   const snap = snapshot(state.root);
@@ -973,6 +1142,9 @@ async function design(argv) {
   format = (format || formatFromText(request) || cfg.designFormat || DEFAULT_FORMAT).toLowerCase();
   if (!DESIGN_FORMATS.includes(format)) return { text: `Tandem: unknown format "${format}". Use image or html.`, code: 1 };
   ensureTandemDir(root);
+  // Every step of one design is costed together, until the user approves a concept or starts a new cycle.
+  const cycle = readCycle(root) || startCycle(root);
+  const soFar = () => `This design so far (cycle ${cycle.id}): ${cycleTotalsLine(readCycle(root))}. Estimated at API rates.`;
   const ctx = await gatherDesignContext(root, cfg, [request]);
   ctx.approved = null; // a new design shouldn't be anchored to the previously approved concept
   // --no-profile: keep the current look this once (one concept, no default direction).
@@ -995,10 +1167,10 @@ async function design(argv) {
   const result = await runCodex({ root, prompt, model: cfg.model, schemaPath: DESIGN_SCHEMA_PATH, images: contextImages(ctx) });
   const cost = estimateCost(result.usage, cfg);
   const spend = `Codex tokens: ${fmtUsage(result.usage, cost)}.` + contextNote(ctx) + readNote(result);
-  const record = (ok, outputs) => recordRun({ root, kind: 'design', ok, usage: result.usage, cost, cfg, outputs, request });
+  const record = (ok, outputs) => recordRun({ root, kind: 'design', ok, usage: result.usage, cost, cfg, outputs, request, cycle: cycle.id });
   if (!result.ok) {
     record(false, []);
-    return { text: `Tandem: Codex design did not run. ${result.error}` + (result.usage ? `\n${spend}` : ''), code: 1 };
+    return { text: `Tandem: Codex design did not run. ${result.error}` + (result.usage ? `\n${spend}\n${soFar()}` : ''), code: 1 };
   }
 
   const concepts = (Array.isArray(result.data?.concepts) ? result.data.concepts : [])
@@ -1006,7 +1178,7 @@ async function design(argv) {
     .slice(0, count);
   if (!concepts.length) {
     record(false, []);
-    return { text: `Tandem: Codex returned no usable design concept.\n${spend}`, code: 1 };
+    return { text: `Tandem: Codex returned no usable design concept.\n${spend}\n${soFar()}`, code: 1 };
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
@@ -1081,6 +1253,7 @@ async function design(argv) {
   const costFile = {
     at: new Date().toISOString(),
     run: 'design',
+    cycle: cycle.id,
     request,
     model: cfg.model || 'codex default',
     pricedAs: pricedAs(cfg),
@@ -1100,6 +1273,7 @@ async function design(argv) {
     }
   }
   record(true, ids);
+  out.push(soFar());
   return { text: out.join('\n'), code: 0 };
 }
 
@@ -1128,6 +1302,9 @@ function approve(argv) {
       `\nSaved its direction as the project's direction in .tandem/design.md (Mode: direct; In my words: ${words}). ` +
       'Later designs and reviews follow it. Edit that line, or set Mode: discover, to explore again.';
   }
+  // Approval ends the design cycle: building is not charged to the design.
+  const cycle = endCycle(root);
+  if (cycle) text += `\nDesign cycle ${cycle.id} closed. It cost ${cycleTotalsLine(cycle)} (estimated at API rates; Claude's share excludes this turn).`;
   return { text, code: 0 };
 }
 
@@ -1330,16 +1507,20 @@ function usageReport() {
   try {
     lines = fs.readFileSync(path.join(dataDir(), 'usage.jsonl'), 'utf8').split('\n').filter(Boolean);
   } catch {
-    return 'Tandem: no Codex reviews recorded yet.';
+    return 'Tandem: no usage recorded yet.';
   }
   const now = Date.now();
   const startOfToday = new Date().setHours(0, 0, 0, 0);
-  const buckets = [
+  const ranges = [
     ['Today', (t) => t >= startOfToday],
     ['Last 7 days', (t) => now - t <= 7 * 864e5],
     ['Last 30 days', (t) => now - t <= 30 * 864e5],
     ['All time', () => true],
-  ].map(([label, inRange]) => ({ label, inRange, reviews: 0, usage: null, cost: 0, costUnknown: false }));
+  ];
+  // One set of buckets per agent. Older log lines have no agent: they were all Codex runs.
+  const byAgent = Object.fromEntries(
+    AGENTS.map((a) => [a, ranges.map(([label, inRange]) => ({ label, inRange, runs: 0, usage: null, cost: 0, costUnknown: false }))])
+  );
   for (const line of lines) {
     let e;
     try {
@@ -1347,24 +1528,28 @@ function usageReport() {
     } catch {
       continue;
     }
+    const buckets = byAgent[e.agent || 'codex'];
+    if (!buckets) continue;
     const t = Date.parse(e.at);
     for (const b of buckets) {
       if (!b.inRange(t)) continue;
-      b.reviews += 1;
+      b.runs += 1;
       b.usage = addUsage(b.usage, e.usage);
       if (e.usage && e.costUsd == null) b.costUnknown = true;
       b.cost += e.costUsd || 0;
     }
   }
   const prices = loadPrices();
-  const rows = buckets.map(
-    (b) => `${b.label.padEnd(13)} ${String(b.reviews).padStart(4)} reviews  ${b.usage ? fmtUsage(b.usage, b.costUnknown ? null : b.cost) : '-'}`
-  );
+  const rows = (buckets, unit) =>
+    buckets.map((b) => `${b.label.padEnd(13)} ${String(b.runs).padStart(4)} ${unit.padEnd(5)}  ${b.usage ? fmtUsage(b.usage, b.costUnknown ? null : b.cost) : '-'}`);
   return (
-    'Tandem: Codex review usage\n\n' +
-    rows.join('\n') +
-    `\n\nCost is estimated at API rates (prices as of ${prices.asOf || 'unknown'}). ` +
-    "If Codex is signed in with ChatGPT, reviews use your plan's allowance and aren't billed per token."
+    'Tandem: usage\n\nCodex (designs and reviews)\n' +
+    rows(byAgent.codex, 'runs').join('\n') +
+    '\n\nClaude (turns inside Tandem design cycles)\n' +
+    rows(byAgent.claude, 'turns').join('\n') +
+    `\n\nCost is estimated at API rates (Codex prices as of ${prices.asOf || 'unknown'}, Claude prices as of ${prices.claude?.asOf || 'unknown'}). ` +
+    "With a ChatGPT plan or a Claude subscription, runs use your plan's allowance and aren't billed per token. " +
+    "Claude's work outside design cycles is not counted here."
   );
 }
 
@@ -1390,6 +1575,7 @@ async function main() {
       approve: () => approve(rest),
       guidance: () => guidanceCommand(rest),
       profile: () => profile(rest),
+      cycle: () => cycleCommand(rest),
     }[cmd];
     if (withCode) {
       const { text, code } = await withCode();
@@ -1404,7 +1590,7 @@ async function main() {
     process.stderr.write(
       'usage: tandem.mjs hook-prompt | hook-stop | design [--format image|html] [--no-profile] <request> | approve <id>|--clear | ' +
         'review [--focus text] | findings | init | profile --mode <mode> [--flavors names] [--words text] | ' +
-        'auto [on|off|status] | usage | skills | guidance [--for design|review|build] [about text]\n'
+        'auto [on|off|status] | usage | cycle [status|new|end] | skills | guidance [--for design|review|build] [about text]\n'
     );
     return 2;
   } catch (e) {

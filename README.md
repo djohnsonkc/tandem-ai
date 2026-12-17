@@ -273,7 +273,7 @@ Each design comes in **one** format, chosen by you:
 | `/tandem:review [focus]` | Codex reviews the UI of all uncommitted UI changes now. |
 | `/tandem:findings` | Shows the last review again. |
 | `/tandem:auto on\|off\|status` | Turns the automatic after-build review on or off for this project. |
-| `/tandem:usage` | Shows Codex tokens and estimated cost for today, the last 7 days, the last 30 days and all time, across all projects. Each project also keeps its own ledger in `.tandem/costs.csv`. |
+| `/tandem:usage` | Shows tokens and estimated cost per agent for today, the last 7 days, the last 30 days and all time, across all projects: Codex runs, and Claude's turns inside design cycles. Each project also keeps its own ledger in `.tandem/costs.csv`. |
 
 Claude follows a built-in **developer** skill whenever it builds a concept or acts on findings. It loads automatically, so there's nothing to run.
 
@@ -311,7 +311,19 @@ Per-project settings go in `.tandem/config.json`. Every field is optional:
 - `priceModel` sets which price is used for cost estimates.
 - Environment variables: `TANDEM_AUTO_REVIEW=0`, `TANDEM_MODEL`, and `TANDEM_BROWSER` (the path to Chrome or Edge, if Tandem can't find it).
 
-Commit `.tandem/design.md`, `decisions.md` and `concepts/`, since they're your design record. Each concept folder also has a `cost.json` with the tokens and estimated cost of the run that made it, and `.tandem/costs.csv` is the project's cost ledger: one row per Codex run (design, auto review or manual review), ready to open in a spreadsheet. `refs/` and `shots/` are git-ignored automatically.
+Commit `.tandem/design.md`, `decisions.md` and `concepts/`, since they're your design record. Each concept folder also has a `cost.json` with the tokens and estimated cost of the run that made it.
+
+`.tandem/costs.csv` is the project's cost ledger, ready to open in a spreadsheet:
+- one row per Codex run (design, auto review or manual review)
+- one row per Claude turn inside a design cycle
+
+Its `agent` column says which agent each row is, and its `cycle` column groups every step of one design.
+
+A **design cycle** runs from the first `/tandem:design` run until you approve a concept. Each design run prints what the cycle has cost so far, per agent. `tandem.mjs cycle status|new|end` shows or controls it.
+
+Claude's tokens are read from Claude Code's session transcript and priced at Anthropic API rates. If they can't be read, the ledger says "Claude cost unavailable".
+
+`refs/`, `shots/` and `cycle.json` are git-ignored automatically.
 
 ## Cost
 

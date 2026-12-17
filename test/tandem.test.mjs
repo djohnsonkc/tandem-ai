@@ -274,8 +274,9 @@ test('usage command totals the log', () => {
   stop();
   run('review', null); // styles.css is still uncommitted, so this is a second review
   const out = run('usage', null).stdout;
-  assert.match(out, /Today\s+2 reviews\s+60\.0K in/);
-  assert.match(out, /All time\s+2 reviews/);
+  assert.match(out, /Codex \(designs and reviews\)\nToday\s+2 runs\s+60\.0K in/);
+  assert.match(out, /All time\s+2 runs/);
+  assert.match(out, /Claude \(turns inside Tandem design cycles\)\nToday\s+0 turns\s+-/);
 });
 
 test('every review run is added to the project cost ledger', () => {
@@ -285,10 +286,24 @@ test('every review run is added to the project cost ledger', () => {
   stop();
   run('review', null, {}, ['--focus', 'mobile']);
   const rows = fs.readFileSync(ledger, 'utf8').trim().split(/\r?\n/);
-  assert.equal(rows[0], 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request');
+  assert.equal(rows[0], 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request,agent,cycle');
   assert.equal(rows.length, 3);
-  assert.match(rows[1], /,review-auto,ok,,codex default,gpt-6\.2-sol,30000,20000,3000,0\.0520,"restyle, the hero"$/);
-  assert.match(rows[2], /,review-manual,ok,.*,mobile$/);
+  assert.match(rows[1], /,review-auto,ok,,codex default,gpt-6\.2-sol,30000,20000,3000,0\.0520,"restyle, the hero",codex,$/);
+  assert.match(rows[2], /,review-manual,ok,.*,mobile,codex,$/);
+});
+
+test("an older ledger's header is upgraded in place and its rows are kept", () => {
+  const ledger = path.join(repo, '.tandem', 'costs.csv');
+  const old = 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request';
+  const oldRow = '2026-11-24T00:00:00.000Z,design,ok,x-a,codex default,gpt-6.2-sol,1,0,1,0.0001,old';
+  write('.tandem/costs.csv', `${old}\n${oldRow}\n`);
+  submit('restyle');
+  write('styles.css', 'h1 { color: red; }\n');
+  stop();
+  const rows = fs.readFileSync(ledger, 'utf8').trim().split(/\r?\n/);
+  assert.equal(rows[0], `${old},agent,cycle`);
+  assert.equal(rows[1], oldRow);
+  assert.match(rows[2], /,review-auto,ok,.*,codex,$/);
 });
 
 test('a failed run that spent nothing is not added to the ledger', () => {
@@ -299,7 +314,7 @@ test('a failed run that spent nothing is not added to the ledger', () => {
 });
 
 test('usage with no history', () => {
-  assert.match(run('usage', null).stdout, /no Codex reviews recorded yet/);
+  assert.match(run('usage', null).stdout, /no usage recorded yet/);
 });
 
 // --------------------------------------------------------- failure / safety

@@ -143,9 +143,11 @@ test("each design run's cost is saved in its concept folder and the project ledg
   assert.deepEqual(cost.tokens, { input: 30000, cachedInput: 20000, output: 3000, reasoning: 1000 });
   assert.equal(cost.estCostUsd, 0.052);
   assert.deepEqual(cost.conceptsInRun, [id]);
+  assert.match(cost.cycle, /^c-\d{8}-\d{6}$/);
   const rows = fs.readFileSync(path.join(repo, '.tandem', 'costs.csv'), 'utf8').trim().split(/\r?\n/);
   assert.equal(rows.length, 2);
-  assert.match(rows[1], new RegExp(`,design,ok,${id},codex default,gpt-6\\.2-sol,30000,20000,3000,0\\.0520,a pricing page$`));
+  assert.match(rows[1], new RegExp(`,design,ok,${id},codex default,gpt-6\\.2-sol,30000,20000,3000,0\\.0520,a pricing page,codex,${cost.cycle}$`));
+  assert.match(r.stdout, new RegExp(`This design so far \\(cycle ${cost.cycle}\\): Codex \\$0\\.05 · Claude \\$0\\.00 · total \\$0\\.05`));
 });
 
 test('a failed design run that used tokens is still in the ledger', () => {

@@ -10,5 +10,21 @@
     "gpt-6-sol":     { "input": 2.00, "cachedInput": 0.20, "output": 10.00 },
     "gpt-6-luna":    { "input": 0.10, "cachedInput": 0.01, "output": 0.50 },
     "gpt-5.3-codex": { "input": 1.75, "cachedInput": 0.175, "output": 14.00 }
+  },
+  "claude": {
+    "_comment": "USD per 1M tokens, Anthropic first-party API rates, from the Claude API reference. Used only to estimate Claude's share of a design cycle; on a Claude subscription, turns use your plan's allowance instead of being billed. Cache writes default to 1.25x input (5 min) and 2x input (1 h). 'fast' is fast-mode pricing (Claude API only); input-side cache rates scale with it.",
+    "asOf": "2026-12-17",
+    "models": {
+      "claude-fable-5-1":  { "input": 10.00, "output": 50.00, "cacheRead": 0.25 },
+      "claude-fable-5":    { "input": 10.00, "output": 50.00, "cacheRead": 1.00 },
+      "claude-opus-5-5":   { "input": 4.00,  "output": 20.00, "cacheRead": 0.20, "fast": { "input": 8.00, "output": 40.00 } },
+      "claude-opus-5":     { "input": 5.00,  "output": 25.00, "cacheRead": 0.50, "fast": { "input": 10.00, "output": 50.00 } },
+      "claude-opus-4-8":   { "input": 5.00,  "output": 25.00, "cacheRead": 0.50 },
+      "claude-opus-4-7":   { "input": 5.00,  "output": 25.00, "cacheRead": 0.50 },
+      "claude-opus-4-6":   { "input": 5.00,  "output": 25.00, "cacheRead": 0.50 },
+      "claude-sonnet-5":   { "input": 2.00,  "output": 10.00, "cacheRead": 0.20 },
+      "claude-sonnet-4-6": { "input": 3.00,  "output": 15.00, "cacheRead": 0.30 },
+      "claude-haiku-4-5":  { "input": 1.00,  "output": 5.00,  "cacheRead": 0.10 }
+    }
   }
 }

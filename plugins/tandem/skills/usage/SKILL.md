@@ -1,5 +1,5 @@
 ---
-description: Show how many tokens Codex reviews have used (today, 7 days, 30 days, all time) and the estimated cost
+description: Show tokens and estimated cost per agent (Codex runs, and Claude turns inside design cycles) for today, 7 days, 30 days and all time
 disable-model-invocation: true
 allowed-tools: Bash(node:*)
 ---
