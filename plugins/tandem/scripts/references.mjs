@@ -42,14 +42,18 @@ function fresh(marker) {
   }
 }
 
+// References are public material only. Saved credentials must never be used: a credential helper
+// (Git Credential Manager, `store`) would otherwise clone a private repo silently and Codex would read it.
+// An empty credential.helper clears every configured helper; the env settings stop any prompt.
+export const NO_CREDENTIALS = ['-c', 'credential.helper=', '-c', 'core.askPass='];
+
 function git(args, cwd) {
-  return spawnSync('git', args, {
+  return spawnSync('git', [...NO_CREDENTIALS, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 120_000,
     windowsHide: true,
-    // Never hang on a credential prompt: private repos work only with credentials git already has.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' },
   });
 }
 

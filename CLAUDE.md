@@ -1,4 +1,4 @@
-# Tandem AI (lite): Claude Code Instructions
+# Tandem AI: Claude Code Instructions
 
 ## Project purpose
 
@@ -12,7 +12,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 
 ## Branches
 
-- **`main`:** Tandem lite, `/tandem:discuss` only. Approved 2026-12-17 as the foundation to build on; developed on `tandem-lite` and merged into `main`.
+- **`main`:** Tandem AI, `/tandem:discuss` only. Approved 2026-12-17 as the foundation to build on. Its internal working name was "Tandem lite"; publicly it is just **Tandem AI**.
 - **`full-backup`:** the earlier, full design-focused Tandem (`/tandem:design`, Codex UI reviews, design guidance), as it was on `main` before the merge. Kept for reference and for reusing parts later. Not developed further.
 
 ## Direction (approved 2026-12-17)
@@ -21,9 +21,17 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - Also model-invoked when the user asks for Codex's view or for the two agents to talk something through.
   - The user gives Claude whatever context the topic needs: files, constraints, URLs, a design skill to use.
 - **Tandem adds no built-in guidance.** For design topics, the user can point to a design skill. GitHub URLs in the conversation are shallow-cloned so Codex can read them.
-- **Positioning (approved 2026-12-17, from the ChatGPT brief):** "Two agents. One vision." plus "Both think. Both contribute. You decide." No agent permanently owns design or implementation.
+- **Positioning (approved 2026-12-17, from the ChatGPT briefs):** "Two agents. One vision." plus "Both think. Both contribute. You decide." No agent permanently owns design or implementation. The measure of success is a better-informed user, not agreement.
+- **Simple and affordable for everyday use (the user's standing priority):** prefer the smallest mechanism that is easy to explain. Don't add machinery that the user never sees or that doesn't clearly earn its keep. Example: a card-revision token for approvals was built and then removed on 2026-12-17 as theater.
 - **The conversation:** independent proposals first, then exchange (approved 2026-12-17).
-  1. **The brief:** Claude writes a shared brief with the topic, the context and the question, and no opinions (`discuss start`).
+  1. **The brief:** Claude writes a neutral shared brief (`discuss start`) containing:
+     - the user's request, word for word
+     - the facts
+     - preferences and constraints, kept separate from the facts
+     - labeled assumptions
+     - the question, without a preferred answer
+
+     Codex is invited to challenge the framing.
   2. **Sealed proposal:** Claude commits its own proposal (`discuss propose`). Tandem seals it.
   3. **Independent proposal:** Codex proposes from the brief alone. Its prompt never contains Claude's proposal; a test enforces this.
   4. **Reveal:** both proposals are revealed. This is round trip 1.
@@ -36,24 +44,31 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - `start` → proposing
   - `propose` → exchanging
   - `reply` keeps it exchanging
-  - `card` → awaiting-user
+  - `card` (Claude's draft on stdin) → awaiting-user, after Codex's check
   - `adjust` → exchanging (a new stage)
   - `end approved`: only from awaiting-user, so approval needs a card the user has seen
   - `end rejected`: from any open state (cancelling)
   - a new `start` supersedes the open discussion
   - Commands in the wrong state are refused, with a hint about what the discussion is waiting for.
-- **Limits per stage:** **3 round trips** (the proposals count as one) or **$1.00 combined** (Codex plus Claude), whichever comes first. Changed from $0.50 on 2026-12-17, after a live test in a long session where Claude's share alone passed $0.50.
+- **Limits per stage:** **3 round trips** (the proposals count as one; the card check doesn't count) or **$1.00 combined** (Codex plus Claude), whichever comes first.
+  - Changed from $0.50 on 2026-12-17, after a live test in a long session where Claude's share alone passed $0.50.
+  - A separate Codex-only limit was considered and dropped to keep one simple rule.
   - Configurable as `maxRoundTrips` and `maxStageCostUsd` in `.tandem/config.json`.
   - The cost check includes Claude's tokens so far in the current turn, read live from the transcript.
   - Every send is checked first. One Codex run can take a stage slightly past the limit; the card shows the real figure.
-- **The card:** when they agree, when either needs the user, or when a limit is hit, Claude runs `discuss card` and presents:
-  - the joint recommendation, with each key idea credited to Claude, Codex or both
-  - what they agree on
-  - where they still disagree, as Claude's view versus Codex's view
-  - questions only the user can answer
-  - the cost so far
+- **The card, checked by both:** when they agree, when either needs the user, or when a limit is hit:
+  1. Claude drafts the card:
+     - the recommendation, with each key idea credited to Claude, Codex or both
+     - what they agree on
+     - where they still disagree, as Claude's view versus Codex's view
+     - questions only the user can answer
+  2. `discuss card` sends the draft to Codex (`card-check-schema.json`). Codex confirms or disputes how its position is represented, and picks the outcome: agreement, partial agreement, unresolved disagreement, or insufficient information.
+  3. Tandem labels the card with that outcome. It is called joint only if Codex chose agreement and confirmed its position is represented accurately.
+  4. If Codex disputes its representation, its corrections are shown word for word.
+  5. If the check fails, or the cost limit is reached, the card is labeled "Not verified by both".
+  6. Codex is told not to read files for the check, which keeps it cheap.
 - **The user decides:**
-  - **Approve:** `discuss end approved`. Claude then acts on what was approved, and offers to record a lasting decision in `.tandem/decisions.md`.
+  - **Approve:** `discuss end approved`, only after a checked card. It records agreement with the recommendation. It is not permission for consequential changes (migrations, deletions, shared systems): Claude asks for those separately. Claude may offer to record a lasting decision in `.tandem/decisions.md`. That file can hold sensitive business details, so whether to commit it is the user's call.
   - **Adjust:** `discuss adjust` puts the user's note, verbatim, into the same conversation and starts a new stage with fresh limits.
   - **Reject:** `discuss end rejected`. Also how the user cancels at any point.
 - **Equal and honest:**
@@ -77,13 +92,14 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 - `plugins/tandem/hooks/hooks.json`: `UserPromptSubmit` and `Stop` hooks. They only track Claude's cost: the prompt hook notes where the turn starts in the transcript, and the Stop hook records Claude's tokens for the turn when a discussion is active. Neither runs Codex.
 - `plugins/tandem/scripts/tandem.mjs`: all commands and hooks. It uses:
   - `claude-usage.mjs`: Claude's tokens per turn, read from the transcript and priced.
-  - `references.mjs`: shallow clones of GitHub URLs (website screenshots are not part of lite).
+  - `references.mjs`: shallow clones of public GitHub URLs. Every git call passes `NO_CREDENTIALS` (`-c credential.helper= -c core.askPass=`), so saved credentials are never used; a test proves it against a real stored credential.
   - `discuss-schema.json`: the reply format Codex must return.
+  - `card-check-schema.json`: the format of Codex's card check.
   - `prices.json`: Codex and Claude prices for cost estimates.
 - **Per-project files in `.tandem/`:**
-  - **Worth committing:**
-    - `decisions.md`
+  - **Not ignored:**
     - `costs.csv`: the cost ledger
+    - `decisions.md`: only what the user agrees to record; committing it is the user's call
   - **Ignored by git:**
     - `refs/`: cloned references
     - `discussion.json`: the open discussion's state and running totals
@@ -99,7 +115,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 
 ## Verified live (2026-12-17)
 
-- **One round trip against the real Codex,** using the earlier opening-message flow and `codex-cli 0.167.0-alpha.3.2` from the Codex desktop app: a schema-valid reply in 12.5 seconds, at about $0.04 of Codex cost.
+- **One round trip against the real Codex,** using the earlier opening-message flow (before independent proposals and the card check) and `codex-cli 0.167.0-alpha.3.2` from the Codex desktop app: a schema-valid reply in 12.5 seconds, at about $0.04 of Codex cost.
   - The `codex.exe` in `~/.codex/.sandbox-bin` (0.162) is incomplete: its tool host is missing, so Codex can't read anything. Tandem now warns when this happens. Use the npm CLI, or the `codex.exe` next to `codex-code-mode-host.exe`.
 - **Claude's live in-turn cost** is read mid-turn and counted toward the limit. In a long session it passed $0.50 by itself.
 
@@ -117,13 +133,14 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 - Hooks must never wedge a session. On any error they print nothing and let Claude carry on.
 - Never claim Codex said or agreed to something it didn't, and never claim tests passed unless they ran.
 - Automated tests use a fake Codex (`TANDEM_CODEX_CMD`), fake transcripts and local git fixtures (`TANDEM_GITHUB_BASE`). A live Codex run is the final acceptance check.
-- Keep secrets out of what's sent to Codex. Git credential prompts are disabled.
+- Keep secrets out of what's sent to Codex. Reference clones never use saved git credentials. `SECURITY.md` says what is enforced in code and what relies on instructions; keep it accurate.
 - Don't commit, push or publish without the user's permission.
 
 ## Commands
 
-- Tests: `npm test`. Uses Node's built-in test runner; nothing to install.
+- Tests: `npm test`. Uses Node's built-in test runner; nothing to install. CI (`.github/workflows/test.yml`) runs it on pull requests and pushes to main, on Ubuntu and Windows.
 - Validate the plugin: `claude plugin validate .`
+- Record user-visible changes in `CHANGELOG.md`, and bump the version in `package.json` and `plugin.json` together.
 
 ## Reporting
 

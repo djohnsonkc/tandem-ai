@@ -26,10 +26,13 @@ $ARGUMENTS
 
 Read only what you need to understand the topic: the files the user named, the relevant code.
 
-Write the brief. Both of you work from it:
-- **Topic:** one line.
-- **Context:** the user's words close to verbatim, constraints, and relevant file paths (Codex can read the project). Include any URLs. GitHub URLs are cloned so Codex can read them. If the user names a design skill or guide, include its URL and say both proposals should apply it.
-- **The question:** what a good answer must settle.
+Write the brief. Both of you work from it, so keep it neutral:
+- **The user's request:** word for word.
+- **Facts:** what's established about the project, with relevant file paths (Codex can read the project).
+- **Preferences and constraints:** what the user wants or has ruled out. Keep these separate from the facts.
+- **Assumptions:** anything you're unsure of, labeled so it can be checked.
+- **The question:** what a good answer must settle, without hinting at an answer.
+- **References:** any URLs. GitHub URLs are cloned so Codex can read them. If the user names a design skill or guide, include its URL and say both proposals should apply it.
 
 Don't put your view in the brief.
 
@@ -74,24 +77,42 @@ Follow the **Next:** line:
 - **Go to the card** when any of these is true:
   - You and Codex agree.
   - Codex says `needs-user`.
-  - Tandem says a limit is reached: 3 round trips or $1.00 per stage, Codex and Claude combined.
+  - Tandem says a limit is reached: 3 round trips or $1.00 per stage, Codex and Claude combined. Tandem checks the limit between turns, so one run can go slightly past it.
 
 ## 4. The card
 
-Run `node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" discuss card`. It prints the data for the card, and the discussion then waits for the user.
-
-Present the card, then **stop and wait**:
+Draft the card:
 - **Recommendation:** where you both landed, in a few lines. Mark where each key idea came from: **(Claude)**, **(Codex)** or **(both)**. Give credit by merit, not by who you are.
 - **Agreed:** the key points you both support.
 - **Still disagree:** each open point, as "Claude: … / Codex: …". Leave this out if there are none.
 - **Your call:** questions only the user can answer. Leave this out if there are none.
-- **Cost:** the "Cost so far" line, word for word.
-- **Conversation:** a link to the conversation file, as a relative markdown link.
-- **Next:** one line: *"Approve, adjust (tell us what to change), or reject."*
+
+Send the draft to Tandem. Codex checks it before the user sees it: is its position represented accurately, and does it really endorse the recommendation?
+
+```
+node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" discuss card <<'TANDEM_CARD'
+<your draft card>
+TANDEM_CARD
+```
+
+Present the card to the user, then **stop and wait**:
+- Start with Tandem's **label**:
+  - Agreement
+  - Partial agreement
+  - Unresolved disagreement
+  - Insufficient information
+  - Not verified by both
+- Call it a joint recommendation only when Tandem says you may.
+- If Codex disputed how its position was described, show its corrections word for word. Don't quietly rewrite the card.
+- Add the "Cost so far" line, word for word.
+- Add a link to the conversation file, as a relative markdown link.
+- End with one line: *"Approve, adjust (tell us what to change), or reject."*
+
+Unresolved disagreement isn't a failure. The goal is a better-informed user, not agreement.
 
 ## 5. Act on the user's decision
 
-- **Approve:** run `discuss end approved`. Then do what was approved, and only that. If the outcome is a lasting decision, offer to add it to `.tandem/decisions.md` as `- YYYY-MM-DD: decision (rationale)`.
+- **Approve:** run `discuss end approved`. That records agreement with the recommendation. It is **not** permission to make consequential changes. Before you migrate data, delete things or change shared systems, ask for that specifically. If the outcome is a lasting decision, offer to record it in `.tandem/decisions.md`. That file can hold sensitive business details, so let the user decide whether to commit it.
 - **Adjust:** pass the user's note to Tandem verbatim. It starts a new stage with fresh limits.
   ```
   node "${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs" discuss adjust <<'TANDEM_NOTE'

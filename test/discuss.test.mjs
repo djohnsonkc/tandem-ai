@@ -24,6 +24,9 @@ const REPLY = (over = {}) =>
     ...over,
   });
 
+const CHECK = (over = {}) => JSON.stringify({ outcome: 'agreement', positionAccurate: true, corrections: [], note: '', ...over });
+const DRAFT = 'Recommendation: Postgres (Codex), one container (Claude).';
+
 let base, repo, data, transcript, promptLog;
 
 function run(args, { input = '', extra = {} } = {}) {
@@ -44,6 +47,7 @@ function run(args, { input = '', extra = {} } = {}) {
 }
 
 const discuss = (sub, message = '', extra = {}, more = []) => run(['discuss', sub, ...more], { input: message, extra });
+const sendCard = (over = {}, draft = DRAFT) => discuss('card', draft, { FAKE_CODEX_REVIEW: CHECK(over) });
 const prompts = () => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
 
 // One assistant response as Claude Code writes it: one transcript entry per content block, same usage on each.
@@ -160,7 +164,7 @@ test('each reply shows position, disagreements, cost and what to do next', () =>
   assert.match(r.stdout, /Codex's position: Use Postgres\./);
   assert.match(r.stdout, /Open disagreements:\n- Claude prefers SQLite/);
   assert.match(r.stdout, /Cost so far: Codex \$0\.10 · Claude \$0\.000 · total \$0\.10 \(this stage \$0\.10 of \$1\.00\)/);
-  assert.match(r.stdout, /Next: Reply with `discuss reply`, or run `discuss card`/);
+  assert.match(r.stdout, /Next: Reply with `discuss reply`, or send your draft card with `discuss card`/);
 });
 
 test('the conversation is saved as a readable record, ignored by git by default', () => {
@@ -197,28 +201,78 @@ test('commands are only accepted in the right state', () => {
   assert.equal(prompts().length, 1);
 });
 
-test('the card moves the discussion to awaiting-user and nothing more goes to Codex', () => {
-  open({ FAKE_CODEX_REVIEW: REPLY({ questionsForUser: ['Is the data shared across teams?'] }) });
-  const c = discuss('card');
-  assert.match(c.stdout, /Tandem card for d-[\d-]+: /);
-  assert.match(c.stdout, /Codex's latest position: Use Postgres\./);
-  assert.match(c.stdout, /Open disagreements \(as Codex sees them\):\n- Claude prefers SQLite/);
-  assert.match(c.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
-  assert.match(c.stdout, /credit each idea to Claude, Codex or both/);
+test("Codex checks Claude's draft card before the user sees it", () => {
+  open();
+  const c = sendCard();
+  assert.equal(c.code, 0, c.stderr);
+  const call = prompts()[1];
+  assert.match(call.args[call.args.indexOf('--output-schema') + 1], /card-check-schema\.json$/);
+  assert.match(call.prompt, /## Claude's draft card for the user\n\nRecommendation: Postgres \(Codex\), one container \(Claude\)\./);
+  assert.match(call.prompt, /Check this draft card before the user sees it/);
+  assert.match(c.stdout, /Label for the card: Agreement/);
+  assert.match(c.stdout, /Codex confirms its position is represented accurately/);
+  assert.match(c.stdout, /You may call it a joint recommendation/);
+  assert.match(c.stdout, /not permission to make consequential changes/);
   assert.equal(state().status, 'awaiting-user');
-  assert.match(discuss('reply', 'more').stdout, /can't reply now\. The discussion is awaiting-user/);
-  assert.match(discuss('status').stdout, /Waiting for the user's decision/);
+  assert.match(conversation(), /### Card\n\nRecommendation: Postgres[\s\S]*\*\*Codex's check:\*\* Agreement/);
+});
+
+test('when Codex disputes the card, its corrections are shown and it is not called joint', () => {
+  open();
+  const c = sendCard({ outcome: 'partial-agreement', positionAccurate: false, corrections: ['I recommended Postgres for its tooling, not for scale.'], note: 'Run a load test first.' });
+  assert.match(c.stdout, /Label for the card: Partial agreement \(Codex disputes how its position is described\)/);
+  assert.match(c.stdout, /NOT represented accurately\. Show its corrections on the card, word for word:\n- I recommended Postgres for its tooling, not for scale\./);
+  assert.match(c.stdout, /Codex's note for the user: Run a load test first\./);
+  assert.match(c.stdout, /Don't call it a joint recommendation/);
+});
+
+test('if Codex cannot check the card, it is labeled not verified by both', () => {
+  open();
+  const c = discuss('card', DRAFT, { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
+  assert.match(c.stdout, /Label for the card: Not verified by both/);
+  assert.match(c.stdout, /Not verified by both: Codex's check failed \(Codex exited with code 1: boom\)/);
+  assert.equal(state().status, 'awaiting-user');
+});
+
+test('at the cost limit the card is not sent to Codex and is labeled not verified', () => {
+  write('.tandem/config.json', JSON.stringify({ maxStageCostUsd: 0.05 }));
+  open(); // $0.052: at the limit
+  const c = sendCard();
+  assert.match(c.stdout, /Not verified by both: the cost limit was reached/);
   assert.equal(prompts().length, 1);
 });
 
-test('approval is only accepted after the card, and closes the discussion with its cost', () => {
+test('the card check does not use up a round trip', () => {
+  open();
+  discuss('reply', 'two');
+  discuss('reply', 'three'); // 3 of 3
+  assert.match(sendCard().stdout, /Label for the card: Agreement/);
+  assert.equal(prompts().length, 4);
+});
+
+test('a card needs a draft', () => {
+  open();
+  assert.match(discuss('card').stdout, /give your draft card on stdin/);
+  assert.equal(state().status, 'exchanging');
+});
+
+test('after the card nothing more goes to Codex until the user decides', () => {
+  open();
+  sendCard();
+  assert.match(discuss('reply', 'more').stdout, /can't reply now\. The discussion is awaiting-user/);
+  assert.match(discuss('status').stdout, /Waiting for the user's decision/);
+  assert.equal(prompts().length, 2);
+});
+
+test('approval is only accepted after a card, and closes the discussion with its cost', () => {
   submit('discuss');
   open();
   append(response('t1'));
-  discuss('card');
+  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/);
+  sendCard();
   const e = discuss('end', '', {}, ['approved']);
-  assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\)\. It cost Codex \$0\.05 · Claude \$0\.19 · total \$0\.24/);
-  assert.match(conversation(), /_Card presented to the user[\s\S]*_Closed: approved by the user/);
+  assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\)\. It cost Codex \$0\.10 · Claude \$0\.19 · total \$0\.29/);
+  assert.match(conversation(), /_Card presented to the user\._[\s\S]*_Closed: approved \(Agreement\) by the user/);
   assert.match(discuss('status').stdout, /no discussion is open/);
   assert.equal(rowsOf('claude-turn').length, 1);
   append(response('after')); // building after approval is not charged to the discussion
@@ -243,7 +297,7 @@ test('adjust starts a new stage with fresh limits, and the user note reaches Cod
   open();
   discuss('reply', 'two');
   discuss('reply', 'three');
-  discuss('card');
+  sendCard();
   const a = discuss('adjust', 'Go with Postgres, but keep it to one container.');
   assert.match(a.stdout, /stage 2 of discussion d-[\d-]+ started/);
   assert.match(a.stdout, /Fresh limits: 3 round trips or \$1\.00/);
@@ -251,7 +305,8 @@ test('adjust starts a new stage with fresh limits, and the user note reaches Cod
   const r = discuss('reply', 'Taking the note: one container.');
   assert.match(r.stdout, /stage 2 · round trip 1 of 3/);
   assert.match(r.stdout, /this stage \$0\.05 of \$1\.00/);
-  assert.match(prompts()[3].prompt, /### The user \(a note that starts stage 2\)\n\nGo with Postgres, but keep it to one container\./);
+  assert.match(prompts()[4].prompt, /### The user \(a note that starts stage 2\)\n\nGo with Postgres, but keep it to one container\./);
+  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/); // the old card no longer stands
 });
 
 test('starting a new discussion closes the open one as superseded', () => {
@@ -275,7 +330,7 @@ test('after 3 round trips nothing more is sent, and Claude is told to present th
   discuss('reply', 'two');
   const third = discuss('reply', 'three');
   assert.match(third.stdout, /round trip 3 of 3/);
-  assert.match(third.stdout, /Next: Limit reached \(3 of 3 round trips used in this stage\)\. Run `discuss card`/);
+  assert.match(third.stdout, /Next: Limit reached \(3 of 3 round trips used in this stage\)\. Write your draft card and send it with `discuss card`/);
   assert.match(prompts()[2].prompt, /It is the last one/);
   assert.match(discuss('reply', 'four').stdout, /not sent\. Limit reached/);
   assert.equal(prompts().length, 3);
@@ -310,10 +365,10 @@ test("Claude's work earlier in the turn, before the discussion started, is not c
 test('agree and needs-user statuses send Claude to the card', () => {
   open();
   const agree = discuss('reply', 'two', { FAKE_CODEX_REVIEW: REPLY({ status: 'agree', disagreements: [] }) });
-  assert.match(agree.stdout, /Next: Codex agrees\. If you agree too, run `discuss card`/);
+  assert.match(agree.stdout, /Next: Codex agrees\. If you agree too, write your draft card/);
   const needs = discuss('reply', 'three', { FAKE_CODEX_REVIEW: REPLY({ status: 'needs-user', questionsForUser: ['Is the data shared across teams?'] }) });
   assert.match(needs.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
-  assert.match(needs.stdout, /Next: Codex needs the user's input\. Run `discuss card`/);
+  assert.match(needs.stdout, /Next: Codex needs the user's input\. Write your draft card/);
 });
 
 // ------------------------------------------------------------------ failures and references
@@ -363,6 +418,19 @@ test('a warning says so when Codex could not read the project', () => {
     assert.match(open({ FAKE_CODEX_COMMANDS: mode }).stdout, /WARNING: Codex could not read any project files/, mode);
   }
   assert.doesNotMatch(open({ FAKE_CODEX_COMMANDS: 'ok' }).stdout, /WARNING/);
+});
+
+test('cloning references never uses saved git credentials', async () => {
+  // A credential helper with a saved password for example.com, in an isolated git config.
+  const store = path.join(base, 'git-credentials');
+  fs.writeFileSync(store, 'https://user:s3cret@example.com\n');
+  const cfg = path.join(base, 'gitconfig');
+  fs.writeFileSync(cfg, `[credential]\n\thelper = store --file=${store.replace(/\\/g, '/')}\n`);
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: cfg, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+  const fill = (pre) => spawnSync('git', [...pre, 'credential', 'fill'], { input: 'protocol=https\nhost=example.com\n\n', encoding: 'utf8', env });
+  assert.match(fill([]).stdout, /password=s3cret/); // without Tandem's override, git would use the saved password
+  const { NO_CREDENTIALS } = await import('../plugins/tandem/scripts/references.mjs');
+  assert.doesNotMatch(fill(NO_CREDENTIALS).stdout, /s3cret/); // with it, nothing saved is used
 });
 
 test('reasoningEffort and model settings are passed to Codex', () => {

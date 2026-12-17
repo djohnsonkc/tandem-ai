@@ -1,12 +1,14 @@
 {
   "name": "tandem",
   "description": "Tandem AI: two agents, one vision. Claude and Codex talk it through; you decide.",
-  "owner": { "name": "djohnsonkc" },
+  "owner": {
+    "name": "djohnsonkc"
+  },
   "plugins": [
     {
       "name": "tandem",
       "source": "./plugins/tandem",
-      "description": "Tandem AI (lite): Claude and Codex discuss any topic directly and bring you one recommendation to approve, adjust or reject."
+      "description": "Tandem AI: Claude and Codex propose independently, critique each other, and bring you one recommendation to approve, adjust or reject."
     }
   ]
 }
