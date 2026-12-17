@@ -1,16 +1,14 @@
 #!/usr/bin/env node
-// Tandem (lite): Claude and Codex discuss a topic directly, as peers, and the user decides.
-// Tandem relays the messages, keeps the conversation, enforces the limits and tracks both agents' costs.
+// Tandem: a three-way conversation in rounds. Claude and Codex each evaluate the task independently, compare
+// once, and bring the user an assessment. The user asks for another round, approves or rejects.
+// Tandem relays the messages, keeps the conversation, caps each round's cost and tracks both agents' costs.
 //
 // Subcommands (the states they need are described in the discussions section below):
-//   discuss start [--topic "short title"]   Start a discussion from Claude's shared brief (stdin), with no opinions in it.
-//   discuss propose                         Claude's sealed proposal (stdin). Codex proposes from the brief alone,
-//                                           then both proposals are revealed.
-//   discuss reply                           Claude's next message (stdin) goes to Codex.
-//   discuss card                            Claude's draft card (stdin). Codex checks it, then the discussion waits
-//                                           for the user's decision.
-//   discuss adjust                          The user's note (stdin, verbatim) starts a new stage with fresh limits.
-//                                           Claude then sends its own message with `discuss reply`.
+//   discuss start [--topic "short title"]   Open a discussion from Claude's neutral brief (stdin).
+//   discuss evaluate [--over-cap]           Claude's sealed evaluation (stdin); Codex evaluates independently.
+//   discuss compare [--over-cap]            Claude's comparison (stdin); Codex compares too. The assessment is ready.
+//                                           --over-cap: the user let Codex finish past the cap (adds one more cap).
+//   discuss round                           The user's feedback (stdin, verbatim) starts the next round.
 //   discuss status                          The open discussion, its state and its cost so far.
 //   discuss end approved|rejected           Close the discussion with the user's decision.
 //   usage                                   Tokens and estimated cost per agent (today / 7 days / 30 days / all time).
@@ -29,8 +27,8 @@ import { readClaudeUsage, summarizeClaudeUsage, transcriptSize } from './claude-
 import { prepareReferences } from './references.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SCHEMA_PATH = path.join(HERE, 'discuss-schema.json');
-const CHECK_SCHEMA_PATH = path.join(HERE, 'card-check-schema.json');
+const EVALUATION_SCHEMA_PATH = path.join(HERE, 'evaluation-schema.json');
+const COMPARISON_SCHEMA_PATH = path.join(HERE, 'comparison-schema.json');
 const PARTNER_PATH = path.join(HERE, '..', 'partner.md');
 const PRICES_PATH = path.join(HERE, 'prices.json');
 const CODEX_TIMEOUT_MS = Number(process.env.TANDEM_CODEX_TIMEOUT_MS) || 9 * 60 * 1000; // under Claude's 10 min Bash limit
@@ -39,8 +37,7 @@ const DEFAULT_CONFIG = {
   model: '',
   priceModel: '',
   reasoningEffort: '',
-  maxRoundTrips: 3,
-  maxStageCostUsd: 1.0, // Codex + Claude, per stage
+  maxRoundCostUsd: 1.0, // Codex + Claude, per round
   keepDiscussions: false,
 };
 const AGENTS = ['codex', 'claude'];
@@ -63,15 +60,16 @@ function projectRoot(cwd) {
 const tandemPath = (root, ...p) => path.join(root, '.tandem', ...p);
 
 function loadConfig(root) {
-  let cfg = { ...DEFAULT_CONFIG };
+  let file = {};
   try {
-    cfg = { ...cfg, ...JSON.parse(fs.readFileSync(tandemPath(root, 'config.json'), 'utf8')) };
+    file = JSON.parse(fs.readFileSync(tandemPath(root, 'config.json'), 'utf8')) || {};
   } catch {
     /* defaults */
   }
+  const cfg = { ...DEFAULT_CONFIG, ...file };
   if (process.env.TANDEM_MODEL) cfg.model = process.env.TANDEM_MODEL;
-  cfg.maxRoundTrips = Math.max(1, Number(cfg.maxRoundTrips) || DEFAULT_CONFIG.maxRoundTrips);
-  cfg.maxStageCostUsd = Number(cfg.maxStageCostUsd) > 0 ? Number(cfg.maxStageCostUsd) : DEFAULT_CONFIG.maxStageCostUsd;
+  const cap = Number(file.maxRoundCostUsd ?? file.maxStageCostUsd); // maxStageCostUsd: the name before 0.6.0
+  cfg.maxRoundCostUsd = cap > 0 ? cap : DEFAULT_CONFIG.maxRoundCostUsd;
   return cfg;
 }
 
@@ -271,20 +269,19 @@ function spend(d, live) {
   const codex = d.totals.codex.cost;
   const claude = d.totals.claude.cost + live.cost;
   const unknown = d.totals.codex.costUnknown || d.totals.claude.costUnknown || live.unknown;
-  const stage = codex + claude - (d.stageStartCost || 0);
-  return { codex, claude, total: codex + claude, stage, unknown };
+  const round = codex + claude - (d.roundStartCost || 0);
+  return { codex, claude, total: codex + claude, round, unknown };
 }
 
 const fmtElapsed = (ms) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s` : `${Math.round(ms / 1000)}s`);
 
-// The limits are checked between turns, so one Codex run can take a stage past them; the figures are
-// API-rate equivalents, not charges.
+// The figures are API-rate equivalents, not charges.
 function spendLine(d, live, cfg) {
   const s = spend(d, live);
   const u = s.unknown ? ' + unpriced' : '';
   return (
     `Codex ${fmtUsd(s.codex)} · Claude ${fmtUsd(s.claude)} · total ${fmtUsd(s.total)}${u}` +
-    (cfg ? ` (this stage ${fmtUsd(s.stage)} of ${fmtUsd(cfg.maxStageCostUsd)})` : '') +
+    (cfg ? ` (this round ${fmtUsd(s.round)} of its ${fmtUsd(roundCap(d, cfg))} cap)` : '') +
     (d.elapsedMs ? ` · Codex time ${fmtElapsed(d.elapsedMs)}` : '') +
     '. Estimated at API rates.'
   );
@@ -352,7 +349,7 @@ function summarizeCodexError(output, code) {
 }
 
 // Runs `codex exec` read-only with the reply schema. Resolves { ok, data, usage } or { ok:false, error, usage }.
-function runCodex({ root, prompt, cfg, schemaPath = SCHEMA_PATH }) {
+function runCodex({ root, prompt, cfg, schemaPath }) {
   return new Promise((resolve) => {
     const outFile = path.join(os.tmpdir(), `tandem-reply-${process.pid}-${Date.now()}.json`);
     const codexCmd = process.env.TANDEM_CODEX_CMD || 'codex';
@@ -428,43 +425,34 @@ function runCodex({ root, prompt, cfg, schemaPath = SCHEMA_PATH }) {
   });
 }
 
-const STATUSES = ['continue', 'agree', 'needs-user'];
 const strings = (a) => (Array.isArray(a) ? a.map((x) => String(x).trim()).filter(Boolean) : []);
 
-function normalizeReply(r) {
-  if (!r || typeof r !== 'object' || typeof r.message !== 'string' || !r.message.trim()) throw new Error('missing message');
-  return {
-    message: r.message.trim(),
-    status: STATUSES.includes(r.status) ? r.status : 'continue',
-    position: String(r.position || '').trim(),
-    disagreements: strings(r.disagreements),
-    questionsForUser: strings(r.questionsForUser),
-  };
-}
-
 // ---------------------------------------------------------------- discussions
-// A discussion moves through explicit states. Commands are only accepted in the states listed here:
+// A discussion is a three-way conversation in rounds. Each round:
 //
-//   start   → proposing      Claude has written the shared brief (no opinions in it).
-//   propose   proposing      → exchanging     Claude's proposal is sealed; Codex proposes from the brief alone,
-//                                              then both proposals are revealed.
-//   reply     exchanging     → exchanging     Claude ⇄ Codex critique and refine (bounded by the stage limits).
-//   card      exchanging     → awaiting-user  Claude presents the card; nothing more goes to Codex.
-//   adjust    awaiting-user  → exchanging     The user's note starts a new stage with fresh limits.
-//   end approved   awaiting-user → approved   Only after the user has seen a card.
-//   end rejected   any open state → rejected  The user can cancel at any time.
-//   start (again)  any open state → superseded
+//   1. Claude evaluates the task and seals its evaluation         discuss evaluate   (evaluating → comparing)
+//      Codex evaluates independently, without seeing Claude's.     (Codex call 1)
+//   2. Claude compares the two evaluations                         discuss compare    (comparing → awaiting-user)
+//      Codex compares too, and corrects anything Claude misstated. (Codex call 2)
+//   3. The user reviews the assessment and decides:
+//      another round with their feedback                           discuss round      (awaiting-user → evaluating)
+//      approve (only after an assessment)                          discuss end approved
+//      reject, which also cancels at any time                      discuss end rejected
 //
-// The open discussion lives in .tandem/discussion.json (local state). Its conversation is kept, readable,
-// in .tandem/discussions/<id>.md: git-ignored by default, unless keepDiscussions is set in config.
+// `discuss start` opens a discussion from Claude's neutral brief (→ evaluating, round 1); starting another
+// supersedes the open one. Each round has a cost cap (maxRoundCostUsd, Codex + Claude), checked before each
+// Codex call. The open discussion lives in .tandem/discussion.json (local state); its conversation is kept,
+// readable, in .tandem/discussions/<id>.md, git-ignored unless keepDiscussions is set.
 
-const OPEN_STATES = ['proposing', 'exchanging', 'awaiting-user'];
+const OPEN_STATES = ['evaluating', 'comparing', 'awaiting-user'];
+const OLD_STATES = { proposing: 'evaluating', exchanging: 'comparing', active: 'comparing' }; // before 0.6.0
 
 function readDiscussion(root) {
   try {
     const d = JSON.parse(fs.readFileSync(tandemPath(root, 'discussion.json'), 'utf8'));
-    if (d?.status === 'active') d.status = 'exchanging'; // written by the first lite version
+    if (OLD_STATES[d?.status]) d.status = OLD_STATES[d.status];
     if (!d?.id || !OPEN_STATES.includes(d.status)) return null;
+    d.round = d.round || 1;
     d.totals = { codex: emptyTotal(), claude: emptyTotal(), ...(d.totals || {}) };
     return d;
   } catch {
@@ -490,32 +478,27 @@ function appendLog(root, d, text) {
 const rel = (root, p) => path.relative(root, p).split(path.sep).join('/');
 const clip = (s) => (s.length > MAX_MESSAGE_CHARS ? s.slice(0, MAX_MESSAGE_CHARS) + '\n[…trimmed]' : s);
 
-// How each kind of message is labeled for Codex.
 function heading(m) {
   if (m.kind === 'brief') return '### The brief (written by Claude for both of you; it holds no opinions)';
-  if (m.kind === 'proposal') {
-    return m.role === 'claude'
-      ? "### Claude's independent proposal (sealed until both proposals were in)"
-      : '### Your independent proposal (Codex)';
-  }
-  if (m.role === 'user') return `### The user (a note that starts stage ${m.stage})`;
-  return m.role === 'claude' ? '### Claude' : '### Codex';
+  if (m.kind === 'feedback') return `### The user's feedback (starts round ${m.round})`;
+  const who = m.role === 'claude' ? 'Claude' : m.role === 'codex' ? 'Codex' : 'The user';
+  return `### Round ${m.round}: ${who}'s ${m.kind}`;
 }
 
-// Partner rules, the discussion header and the conversation Codex may see.
+function renderMessage(m) {
+  if (m.role === 'codex' && m.kind === 'comparison') return `${heading(m)}\n\n${comparisonText(m)}`;
+  if (m.role === 'codex' && m.kind === 'evaluation') {
+    return `${heading(m)}\n\n${clip(m.text)}\n\nRecommendation: ${m.recommendation || '-'}`;
+  }
+  return `${heading(m)}\n\n${clip(m.text)}`;
+}
+
+// Partner rules, the discussion header and everything Codex may see. While Codex evaluates, Claude's
+// evaluation for the current round stays sealed.
 function promptHead(root, d) {
   const partner = fs.readFileSync(PARTNER_PATH, 'utf8').trim();
-  // While proposals are being captured, Codex sees the brief and nothing of Claude's view.
-  const visible = d.status === 'proposing' ? d.messages.filter((m) => m.kind === 'brief') : d.messages;
-  const convo = visible
-    .map((m) => {
-      const extra =
-        m.role === 'codex'
-          ? `\n\n(status: ${m.status}; position: ${m.position || '-'}${m.disagreements?.length ? `; disagreements: ${m.disagreements.join(' | ')}` : ''})`
-          : '';
-      return `${heading(m)}\n\n${clip(m.text)}${extra}`;
-    })
-    .join('\n\n');
+  const sealed = (m) => d.status === 'evaluating' && m.role === 'claude' && m.kind === 'evaluation' && m.round === d.round;
+  const convo = d.messages.filter((m) => !sealed(m)).map(renderMessage).join('\n\n');
   const refs = d.refs?.length
     ? '\n\nReference folders cloned for this discussion (read-only; read them as needed):\n' +
       d.refs.map((r) => `- ${r.url}${r.note ? ` (${r.note})` : ''} → ${r.dir}`).join('\n')
@@ -527,140 +510,217 @@ function promptHead(root, d) {
   );
 }
 
-function buildPrompt(root, d, cfg) {
-  const k = d.roundTrips + 1;
-  const last = k >= cfg.maxRoundTrips;
-  const now =
-    d.status === 'proposing'
-      ? 'This is the independent proposal. Claude has already committed its own proposal, which you will see only ' +
-        'after you reply, so neither of you anchors on the other. Give your own recommendation from the brief and ' +
-        'the project. Your status should be `continue` unless only the user can unblock this (`needs-user`).'
-      : "Reply to Claude's latest message. Where you haven't yet, critique Claude's proposal as candidly as Claude " +
-        'critiques yours. Credit the strongest ideas whichever side they came from.'
+function evaluationPrompt(root, d) {
+  const again = d.round > 1 ? " This is a new round: take the user's feedback above into account." : '';
   return (
-    `${promptHead(root, d)}\n\n` +
-    `## Now\n\n${now} This is round trip ${k} of ${cfg.maxRoundTrips} in stage ${d.stage}.` +
-    (last ? ' It is the last one: make your position and any remaining disagreements as clear as possible, since the user decides next.' : '')
+    `${promptHead(root, d)}\n\n## Now\n\nRound ${d.round}: give your own evaluation of the task.${again} ` +
+    "Claude has sealed its own evaluation for this round; you'll see it only after you reply, so neither of you " +
+    'anchors on the other. Read the project files you need to back your view, and no more.'
   );
 }
 
-function buildCheckPrompt(root, d, draft) {
+function comparisonPrompt(root, d) {
   return (
-    `${promptHead(root, d)}\n\n## Claude's draft card for the user\n\n${clip(draft)}\n\n` +
-    '## Now\n\nCheck this draft card before the user sees it. Do not reopen the discussion; judge the card against it. ' +
-    "Don't read project files for this check: the conversation above is enough, and the check should be quick and cheap.\n" +
-    '- `positionAccurate`: is your position represented accurately and fairly, including any disagreement?\n' +
-    '- `corrections`: if not, each correction in one line, as you want the user to read it. Empty if accurate.\n' +
-    '- `outcome`: `agreement` only if you endorse this exact recommendation; `partial-agreement` if you share the ' +
-    'direction but differ on details; `unresolved-disagreement` if you favor a different approach; ' +
-    '`insufficient-information` if more evidence or the user\'s input is needed first.\n' +
-    '- `note`: anything else the user should know, in one or two sentences. Empty if nothing.'
+    `${promptHead(root, d)}\n\n## Now\n\nRound ${d.round}: both evaluations are in, and Claude has written its comparison. ` +
+    'Give your own comparison for the user. Do not re-read files unless a disagreement turns on a fact you can check quickly.\n' +
+    '- `agreements`: what you both hold, one line each.\n' +
+    "- `disagreements`: each real difference, with Claude's position and yours stated fairly in one line each.\n" +
+    "- `corrections`: anything Claude's comparison misstates about your view, one line each, as you want the user to read it. Empty if none.\n" +
+    '- `recommendation`: what you would advise the user now, in a few sentences.\n' +
+    '- `outcome`: `agreement`, `partial-agreement`, `unresolved-disagreement` or `insufficient-information`.\n' +
+    '- `questionsForUser`: what only the user can answer.\n' +
+    "- `anotherRound`: if another round would add real value, what it should settle and why, in one sentence; otherwise empty."
   );
 }
 
-// Why the stage's cost limits allow no more Codex runs, or '' if they still do.
-function costLimitReached(d, cfg, live) {
-  const s = spend(d, live);
-  if (s.stage >= cfg.maxStageCostUsd) return `this stage has cost ${fmtUsd(s.stage)}, at or over its ${fmtUsd(cfg.maxStageCostUsd)} limit`;
-  return '';
+const OUTCOMES = {
+  agreement: 'Agreement: both endorse the same recommendation',
+  'partial-agreement': 'Partial agreement: same direction, different details',
+  'unresolved-disagreement': 'Unresolved disagreement: they favor different approaches',
+  'insufficient-information': "Insufficient information: more evidence or the user's input is needed",
+};
+
+function normalizeEvaluation(r) {
+  if (!r || typeof r !== 'object' || typeof r.evaluation !== 'string' || !r.evaluation.trim()) throw new Error('missing evaluation');
+  return { text: r.evaluation.trim(), recommendation: String(r.recommendation || '').trim(), questionsForUser: strings(r.questionsForUser) };
 }
 
-// Why another message can't be sent in this stage, or '' if it can.
-function limitReached(d, cfg, live) {
-  if (d.roundTrips >= cfg.maxRoundTrips) return `${d.roundTrips} of ${cfg.maxRoundTrips} round trips used in this stage`;
-  return costLimitReached(d, cfg, live);
+function normalizeComparison(r) {
+  if (!r || typeof r !== 'object' || !OUTCOMES[r.outcome]) throw new Error('missing outcome');
+  const disagreements = (Array.isArray(r.disagreements) ? r.disagreements : [])
+    .filter((x) => x && typeof x === 'object' && String(x.point || '').trim())
+    .map((x) => ({ point: String(x.point).trim(), claude: String(x.claude || '').trim(), codex: String(x.codex || '').trim() }));
+  return {
+    outcome: r.outcome,
+    agreements: strings(r.agreements),
+    disagreements,
+    corrections: strings(r.corrections),
+    recommendation: String(r.recommendation || '').trim(),
+    questionsForUser: strings(r.questionsForUser),
+    anotherRound: String(r.anotherRound || '').trim(),
+  };
 }
 
-const CARD_NEXT = 'Write your draft card and send it with `discuss card`: Codex checks it, then you present it to the user and wait.';
-
-function nextStep(reply, d, cfg, live, wasProposal) {
-  const limit = limitReached(d, cfg, live);
-  if (reply.status === 'needs-user') return `Codex needs the user's input. ${CARD_NEXT}`;
-  if (limit) return `Limit reached (${limit}). ${CARD_NEXT} Don't send another reply.`;
-  if (wasProposal) {
-    return (
-      "Both proposals are in. Compare them honestly: what is stronger in Codex's, what is weaker, and where yours " +
-      'differs. Send that with `discuss reply`. Codex will critique yours in return.'
-    );
-  }
-  if (reply.status === 'agree') return `Codex agrees. If you agree too, ${CARD_NEXT[0].toLowerCase()}${CARD_NEXT.slice(1)} If not, reply with what you still disagree on.`;
-  return 'Reply with `discuss reply`, or send your draft card with `discuss card` if you have converged.';
-}
-
-function formatReply(root, d, reply, cfg, live, readBlocked, wasProposal) {
-  const lines = [
-    `Tandem discuss ${d.id} · stage ${d.stage} · round trip ${d.roundTrips} of ${cfg.maxRoundTrips} · ` +
-      (wasProposal ? 'independent proposals are in' : `Codex status: ${reply.status}`),
-    '',
-    wasProposal ? "Codex's independent proposal (written without seeing yours):" : 'Codex:',
-    reply.message,
-    '',
-    `Codex's position: ${reply.position || '(none given)'}`,
-  ];
-  if (reply.disagreements.length) lines.push('Open disagreements:', ...reply.disagreements.map((x) => `- ${x}`));
-  if (reply.questionsForUser.length) lines.push('Questions for the user:', ...reply.questionsForUser.map((x) => `- ${x}`));
-  if (readBlocked) {
-    lines.push(
-      "WARNING: Codex could not read any project files (its tools were blocked or failed to start), so its view is not grounded in the project. " +
-        'If this repeats, point TANDEM_CODEX_CMD at a complete Codex install (the npm CLI, or the codex.exe next to codex-code-mode-host.exe).'
-    );
-  }
-  lines.push('', `Cost so far: ${spendLine(d, live, cfg)}`, `Next: ${nextStep(reply, d, cfg, live, wasProposal)}`, `Conversation: ${rel(root, logPath(root, d))}`);
+function comparisonText(c) {
+  const lines = [`Outcome: ${OUTCOMES[c.outcome]}.`];
+  if (c.agreements.length) lines.push('Agreed:', ...c.agreements.map((x) => `- ${x}`));
+  if (c.disagreements.length) lines.push('Disagreements:', ...c.disagreements.map((x) => `- ${x.point}. Claude: ${x.claude} / Codex: ${x.codex}`));
+  if (c.corrections.length) lines.push("Corrections to Claude's comparison:", ...c.corrections.map((x) => `- ${x}`));
+  lines.push(`Recommendation: ${c.recommendation || '-'}`);
+  if (c.questionsForUser.length) lines.push('Questions for the user:', ...c.questionsForUser.map((x) => `- ${x}`));
+  if (c.anotherRound) lines.push(`Another round: ${c.anotherRound}`);
   return lines.join('\n');
 }
 
-// Sends the conversation to Codex after adding Claude's message (a sealed proposal or a reply) and
-// records the reply. On failure nothing is counted and the message can be sent again.
-async function exchange(root, d, kind, text) {
-  const cfg = loadConfig(root);
-  const live = liveClaude(root);
-  const limit = limitReached(d, cfg, live);
-  if (limit) {
-    return { text: `Tandem: not sent. Limit reached (${limit}). ${CARD_NEXT}\nCost so far: ${spendLine(d, live, cfg)}`, code: 0 };
-  }
-  const wasProposal = kind === 'proposal';
-  const msg = { role: 'claude', kind, text: text.trim(), stage: d.stage, at: new Date().toISOString() };
-  d.messages.push(msg);
+// Why this round can't make another Codex call, or '' if it can. Checked before each call, so one run can
+// take a round slightly past the cap.
+const roundCap = (d, cfg) => cfg.maxRoundCostUsd * (1 + (d.capExtensions || 0));
+
+function capReached(d, cfg, live) {
+  const s = spend(d, live);
+  const cap = roundCap(d, cfg);
+  return s.round >= cap ? `this round has cost ${fmtUsd(s.round)}, at or over its ${fmtUsd(cap)} cap` : '';
+}
+
+// There is always a cap. At the cap, Tandem pauses and the user decides whether Codex may finish this step
+// (`--over-cap`). A yes adds one more cap-sized allowance to the round, never an open tab: if that runs out
+// too, Tandem pauses and asks again. Nothing is skipped silently, and the discussion stays where it was.
+function allowOverCap(root, d, cfg, step, cap) {
+  d.capExtensions = (d.capExtensions || 0) + 1;
+  appendLog(root, d, `_Round ${d.round}: ${cap}. The user let Codex finish its ${step}; the round's cap is now ${fmtUsd(roundCap(d, cfg))}._`);
+}
+function capPause(d, cfg, step, cap) {
+  const t = d.totals.codex;
+  const typical = t.runs ? ` A Codex call has cost about ${fmtUsd(t.cost / t.runs)} in this discussion.` : '';
+  return {
+    text:
+      `Tandem: paused before Codex's ${step}. The round's cost cap is reached (${cap}).${typical}\n` +
+      `Ask the user: let Codex finish its ${step}? That raises this round's cap by ${fmtUsd(cfg.maxRoundCostUsd)}, ` +
+      `to ${fmtUsd(cfg.maxRoundCostUsd * (2 + (d.capExtensions || 0)))}; Tandem pauses again if that is reached too. ` +
+      `If yes, send the same message again with \`discuss ${step === 'evaluation' ? 'evaluate' : 'compare'} --over-cap\`. ` +
+      'If no, nothing more is spent: they can reject (`discuss end rejected`) or leave the discussion open for later.',
+    code: 0,
+  };
+}
+
+const READ_WARNING =
+  "WARNING: Codex could not read any project files (its tools were blocked or failed to start), so its view is not grounded in the project. " +
+  'If this repeats, point TANDEM_CODEX_CMD at a complete Codex install (the npm CLI, or the codex.exe next to codex-code-mode-host.exe).';
+
+// Runs one Codex call for the discussion and records it. Returns { data } or { error }.
+async function codexStep(root, d, cfg, kind, prompt, schemaPath, normalize) {
   const t0 = Date.now();
-  const result = await runCodex({ root, prompt: buildPrompt(root, d, cfg), cfg });
+  const result = await runCodex({ root, prompt, cfg, schemaPath });
   d.elapsedMs = (d.elapsedMs || 0) + (Date.now() - t0);
-  const cost = estimateCost(result.usage, cfg);
-  let reply = null;
+  let data = null;
   let error = result.error;
   if (result.ok) {
     try {
-      reply = normalizeReply(result.data);
+      data = normalize(result.data);
     } catch (e) {
-      error = `Codex returned an unusable reply (${e.message})`;
+      error = `Codex returned an unusable ${kind} (${e.message})`;
     }
   }
-  recordRun({ root, d, kind: 'discuss', agent: 'codex', ok: !!reply, usage: result.usage, cost, model: cfg.model || 'codex default', priced: pricedAs(cfg) });
-  if (!reply) {
-    d.messages.pop(); // not delivered: Claude can send the same message again
+  recordRun({ root, d, kind, agent: 'codex', ok: !!data, usage: result.usage, cost: estimateCost(result.usage, cfg), model: cfg.model || 'codex default', priced: pricedAs(cfg) });
+  return { data, error, readBlocked: !!result.readBlocked };
+}
+
+const footer = (root, d, cfg) => [`Cost: ${spendLine(d, liveClaude(root), cfg)}`, `Conversation: ${rel(root, logPath(root, d))}`];
+
+// Step 1: Claude's sealed evaluation, then Codex's independent one.
+async function evaluate(root, d, text, overCap) {
+  const cfg = loadConfig(root);
+  const cap = capReached(d, cfg, liveClaude(root));
+  if (cap && !overCap) return capPause(d, cfg, 'evaluation', cap);
+  if (cap) allowOverCap(root, d, cfg, 'evaluation', cap);
+  const mine = { role: 'claude', kind: 'evaluation', text: text.trim(), round: d.round, at: new Date().toISOString() };
+  d.messages.push(mine);
+  const r = await codexStep(root, d, cfg, 'evaluation', evaluationPrompt(root, d), EVALUATION_SCHEMA_PATH, normalizeEvaluation);
+  if (!r.data) {
+    d.messages.pop(); // not delivered: Claude can send the same evaluation again
     saveDiscussion(root, d);
-    appendLog(root, d, `_Codex did not reply (${error}). Claude's ${wasProposal ? 'proposal' : 'message'} was not counted._`);
+    appendLog(root, d, `_Round ${d.round}: Codex did not evaluate (${r.error}). Claude's evaluation was not counted._`);
     return {
-      text:
-        `Tandem: Codex did not reply. ${error}\nYour ${wasProposal ? 'proposal' : 'message'} was not counted; send it again with ` +
-        `\`discuss ${wasProposal ? 'propose' : 'reply'}\`` +
-        (wasProposal ? '.' : ', or send a draft card with `discuss card` to present where things stand.') +
-        `\nCost so far: ${spendLine(d, liveClaude(root), cfg)}`,
+      text: `Tandem: Codex did not evaluate. ${r.error}\nYour evaluation was not counted; send it again with \`discuss evaluate\`.\nCost: ${spendLine(d, liveClaude(root), cfg)}`,
       code: 1,
     };
   }
-  d.messages.push({ role: 'codex', kind: wasProposal ? 'proposal' : 'message', text: reply.message, ...reply, stage: d.stage, at: new Date().toISOString() });
-  d.roundTrips += 1;
-  d.status = 'exchanging';
+  d.messages.push({ role: 'codex', kind: 'evaluation', ...r.data, round: d.round, at: new Date().toISOString() });
+  d.status = 'comparing';
   saveDiscussion(root, d);
-  appendLog(root, d, `${wasProposal ? "### Claude's independent proposal (sealed until both were in)" : '### Claude'}\n\n${msg.text}`);
-  appendLog(
-    root,
-    d,
-    `${wasProposal ? "### Codex's independent proposal" : `### Codex (${reply.status})`}\n\n${reply.message}\n\n**Position:** ${reply.position || '-'}` +
-      (reply.disagreements.length ? `\n\n**Disagreements:**\n${reply.disagreements.map((x) => `- ${x}`).join('\n')}` : '') +
-      (reply.questionsForUser.length ? `\n\n**Questions for the user:**\n${reply.questionsForUser.map((x) => `- ${x}`).join('\n')}` : '')
+  appendLog(root, d, `## Round ${d.round}\n\n### Claude's evaluation (sealed until both were in)\n\n${mine.text}`);
+  appendLog(root, d, `### Codex's evaluation\n\n${r.data.text}\n\n**Recommendation:** ${r.data.recommendation || '-'}`);
+  const lines = [
+    `Tandem discuss ${d.id} · round ${d.round} · both evaluations are in`,
+    '',
+    "Codex's evaluation (written without seeing yours):",
+    r.data.text,
+    '',
+    `Codex's recommendation: ${r.data.recommendation || '(none given)'}`,
+  ];
+  if (r.data.questionsForUser.length) lines.push('Questions for the user:', ...r.data.questionsForUser.map((x) => `- ${x}`));
+  if (r.readBlocked) lines.push(READ_WARNING);
+  lines.push(
+    '',
+    ...footer(root, d, cfg),
+    "Next: compare the two evaluations honestly (where you agree, where you differ, what's stronger in each) and send that with `discuss compare`. Codex then gives its own comparison."
   );
-  return { text: formatReply(root, d, reply, cfg, liveClaude(root), result.readBlocked, wasProposal), code: 0 };
+  return { text: lines.join('\n'), code: 0 };
+}
+
+// Step 2: Claude's comparison, then Codex's. The assessment for the user comes out of both.
+async function compare(root, d, text, overCap) {
+  const cfg = loadConfig(root);
+  const cap = capReached(d, cfg, liveClaude(root));
+  if (cap && !overCap) return capPause(d, cfg, 'comparison', cap);
+  if (cap) allowOverCap(root, d, cfg, 'comparison', cap);
+  const mine = { role: 'claude', kind: 'comparison', text: text.trim(), round: d.round, at: new Date().toISOString() };
+  d.messages.push(mine);
+  const r = await codexStep(root, d, cfg, 'comparison', comparisonPrompt(root, d), COMPARISON_SCHEMA_PATH, normalizeComparison);
+  if (!r.data) {
+    d.messages.pop(); // Claude can send the same comparison again
+    saveDiscussion(root, d);
+    appendLog(root, d, `_Round ${d.round}: Codex did not compare (${r.error})._`);
+    return {
+      text:
+        `Tandem: Codex did not compare. ${r.error}\nSend your comparison again with \`discuss compare\`. ` +
+        'If it keeps failing, tell the user; they can reject (`discuss end rejected`).\n' +
+        `Cost: ${spendLine(d, liveClaude(root), cfg)}`,
+      code: 1,
+    };
+  }
+  const c = r.data;
+  d.messages.push({ role: 'codex', kind: 'comparison', ...c, round: d.round, at: new Date().toISOString() });
+  d.assessment = { round: d.round, outcome: c.outcome, at: new Date().toISOString() };
+  recordClaudeSinceMark(root, d, null, ''); // this turn's Claude tokens so far belong to the round
+  d.status = 'awaiting-user';
+  saveDiscussion(root, d);
+  appendLog(root, d, `### Claude's comparison\n\n${mine.text}`);
+  appendLog(root, d, `### Codex's comparison\n\n${comparisonText(c)}`);
+  appendLog(root, d, '_Assessment presented to the user._');
+
+  const lines = [
+    `Tandem discuss ${d.id} · round ${d.round} · assessment ready`,
+    '',
+    `Label: ${OUTCOMES[c.outcome].split(':')[0]} (Codex's view; say if you see it differently)`,
+  ];
+  if (c.agreements.length) lines.push('Agreed (Codex):', ...c.agreements.map((x) => `- ${x}`));
+  if (c.disagreements.length) {
+    lines.push("Disagreements (Codex's wording):", ...c.disagreements.map((x) => `- ${x.point}. Claude: ${x.claude} / Codex: ${x.codex}`));
+  }
+  if (c.corrections.length) lines.push('Codex corrects your comparison. Show these word for word:', ...c.corrections.map((x) => `- ${x}`));
+  lines.push(`Codex's recommendation: ${c.recommendation || '(none given)'}`);
+  if (c.questionsForUser.length) lines.push('Questions for the user:', ...c.questionsForUser.map((x) => `- ${x}`));
+  lines.push(`Codex on another round: ${c.anotherRound || 'not needed'}`);
+  if (r.readBlocked) lines.push(READ_WARNING);
+  lines.push(
+    '',
+    ...footer(root, d, cfg),
+    "Next: present the assessment to the user (both views, where you agree and disagree, credit by source, Codex's wording where shown), then wait. " +
+      'Before asking, say what approving would lead you to do. They can ask for another round with their feedback (`discuss round`), ' +
+      'approve (`discuss end approved`) or reject (`discuss end rejected`). Approving is not permission to make consequential changes: ask for that separately.'
+  );
+  return { text: lines.join('\n'), code: 0 };
 }
 
 function startDiscussion(root, topic, brief) {
@@ -683,15 +743,14 @@ function startDiscussion(root, topic, brief) {
   const d = {
     id,
     topic,
-    status: 'proposing',
+    status: 'evaluating',
     startedAt: now.toISOString(),
     logFile: `${id}-${slugify(topic)}.md`,
-    stage: 1,
-    roundTrips: 0,
-    stageStartCost: 0,
+    round: 1,
+    roundStartCost: 0,
     totals: { codex: emptyTotal(), claude: emptyTotal() },
     refs: refs.repos.map((r) => ({ url: r.url, note: r.note, dir: rel(root, r.dir) })),
-    messages: [{ role: 'claude', kind: 'brief', text: brief, stage: 1, at: now.toISOString() }],
+    messages: [{ role: 'claude', kind: 'brief', text: brief, round: 1, at: now.toISOString() }],
   };
   saveDiscussion(root, d);
   fs.writeFileSync(
@@ -704,90 +763,14 @@ function startDiscussion(root, topic, brief) {
   return { d, note: note + refNote };
 }
 
-const OUTCOMES = {
-  agreement: 'Agreement: both endorse this recommendation',
-  'partial-agreement': 'Partial agreement: same direction, different details',
-  'unresolved-disagreement': 'Unresolved disagreement: they favor different approaches',
-  'insufficient-information': "Insufficient information: more evidence or the user's input is needed",
-};
-
-function normalizeCheck(r) {
-  if (!r || typeof r !== 'object' || !OUTCOMES[r.outcome] || typeof r.positionAccurate !== 'boolean') throw new Error('missing outcome');
-  return { outcome: r.outcome, positionAccurate: r.positionAccurate, corrections: strings(r.corrections), note: String(r.note || '').trim() };
-}
-
-// Claude's draft card goes to Codex, which confirms or disputes how its position is represented and says
-// which outcome is true. The check doesn't count as a round trip, but the cost limit still applies: when it's
-// reached, the card is labeled as not verified by both.
-async function card(root, d, draft) {
-  const cfg = loadConfig(root);
-  let check = null;
-  let reason = '';
-  let readBlocked = false;
-  const limit = costLimitReached(d, cfg, liveClaude(root));
-  if (limit) {
-    reason = `the cost limit was reached (${limit}), so Codex did not check it`;
-  } else {
-    const t0 = Date.now();
-    const result = await runCodex({ root, prompt: buildCheckPrompt(root, d, draft), cfg, schemaPath: CHECK_SCHEMA_PATH });
-    d.elapsedMs = (d.elapsedMs || 0) + (Date.now() - t0);
-    readBlocked = !!result.readBlocked;
-    let error = result.error;
-    if (result.ok) {
-      try {
-        check = normalizeCheck(result.data);
-      } catch (e) {
-        error = `Codex returned an unusable check (${e.message})`;
-      }
-    }
-    recordRun({ root, d, kind: 'card-check', agent: 'codex', ok: !!check, usage: result.usage, cost: estimateCost(result.usage, cfg), model: cfg.model || 'codex default', priced: pricedAs(cfg) });
-    if (!check) reason = `Codex's check failed (${error})`;
-  }
-  const verified = !!check;
-  const joint = verified && check.outcome === 'agreement' && check.positionAccurate;
-  const label = !verified
-    ? 'Not verified by both'
-    : OUTCOMES[check.outcome].split(':')[0] + (check.positionAccurate ? '' : ' (Codex disputes how its position is described)');
-  d.card = { at: new Date().toISOString(), verified, joint, label, outcome: check?.outcome || null, positionAccurate: check?.positionAccurate ?? null, corrections: check?.corrections || [] };
-  d.status = 'awaiting-user';
-  saveDiscussion(root, d);
-  appendLog(
-    root,
-    d,
-    `---\n\n### Card\n\n${draft}\n\n**Codex's check:** ` +
-      (verified
-        ? `${OUTCOMES[check.outcome]}. Position represented accurately: ${check.positionAccurate ? 'yes' : 'no'}.` +
-          (check.corrections.length ? `\n\n**Codex's corrections:**\n${check.corrections.map((x) => `- ${x}`).join('\n')}` : '') +
-          (check.note ? `\n\n**Codex's note:** ${check.note}` : '')
-        : `not verified by both: ${reason}.`) +
-      `\n\n_Card presented to the user._`
-  );
-  const lines = [`Tandem card for ${d.id}: ${d.topic}`, `Label for the card: ${label}`];
-  if (verified) {
-    lines.push(`Codex's check: ${OUTCOMES[check.outcome]}.`);
-    if (check.positionAccurate) lines.push('Codex confirms its position is represented accurately.');
-    else lines.push("Codex says its position is NOT represented accurately. Show its corrections on the card, word for word:", ...check.corrections.map((x) => `- ${x}`));
-    if (check.note) lines.push(`Codex's note for the user: ${check.note}`);
-  } else {
-    lines.push(`Not verified by both: ${reason}. Say so on the card.`);
-  }
-  if (readBlocked) lines.push('WARNING: Codex could not read any project files during its check.');
-  lines.push(
-    `Cost so far: ${spendLine(d, liveClaude(root), cfg)}`,
-    `Conversation: ${rel(root, logPath(root, d))}`,
-    `Next: present the card with this label${verified && !check.positionAccurate ? " and Codex's corrections" : ''}. ` +
-      (joint ? 'You may call it a joint recommendation. ' : "Don't call it a joint recommendation. ") +
-      "Then wait for the user's decision: `discuss end approved`, " + `\`discuss adjust\` with their note, or \`discuss end rejected\`. ` +
-      'Approving the recommendation is not permission to make consequential changes: ask for that separately.'
-  );
-  return { text: lines.join('\n'), code: 0 };
-}
-
 async function discuss(argv) {
   const root = projectRoot(process.cwd());
   const args = [...argv];
   const sub = (args.shift() || 'status').toLowerCase();
   const d = readDiscussion(root);
+  const oc = args.indexOf('--over-cap');
+  const overCap = oc >= 0;
+  if (overCap) args.splice(oc, 1);
   const input = () => (args.join(' ').trim() || readStdin()).trim();
   const noneOpen = { text: 'Tandem: no discussion is open. Start one with `discuss start`.', code: 1 };
   const wrongState = (what, allowed) => ({
@@ -800,59 +783,52 @@ async function discuss(argv) {
     let topic = '';
     if (ti >= 0) [, topic] = args.splice(ti, 2);
     const brief = input();
-    if (!brief) return { text: 'Tandem: give the shared brief on stdin: the topic, context and question, without your own view.', code: 1 };
+    if (!brief) return { text: 'Tandem: give the shared brief on stdin: the task, the facts and the question, without your own view.', code: 1 };
     topic = (topic || brief.split(/\r?\n/).find((l) => l.trim()) || 'Discussion').replace(/^#+\s*/, '').trim().slice(0, 120);
     const { d: nd, note } = startDiscussion(root, topic, brief);
     return {
       text:
         note +
         `Tandem: discussion ${nd.id} started: ${topic}\n` +
-        'Next: write your own proposal now, before you see Codex\'s, and send it with `discuss propose`. ' +
-        'Tandem seals it, Codex proposes from the brief alone, then both are revealed.' +
+        "Next: write your own evaluation now, before you see Codex's, and send it with `discuss evaluate`. " +
+        'Tandem seals it while Codex evaluates independently.' +
         (nd.refs.length ? `\nReferences cloned for Codex: ${nd.refs.map((r) => r.url).join(', ')}` : ''),
       code: 0,
     };
   }
-  if (sub === 'propose') {
+  if (sub === 'evaluate') {
     if (!d) return noneOpen;
-    if (d.status !== 'proposing') return wrongState('propose', 'proposing (right after start)');
+    if (d.status !== 'evaluating') return wrongState('evaluate', 'evaluating');
     const text = input();
-    if (!text) return { text: 'Tandem: give your proposal on stdin.', code: 1 };
-    return exchange(root, d, 'proposal', text);
+    if (!text) return { text: 'Tandem: give your evaluation on stdin.', code: 1 };
+    return evaluate(root, d, text, overCap);
   }
-  if (sub === 'reply') {
+  if (sub === 'compare') {
     if (!d) return noneOpen;
-    if (d.status !== 'exchanging') return wrongState('reply', 'exchanging');
+    if (d.status !== 'comparing') return wrongState('compare', 'comparing (after both evaluations)');
     const text = input();
-    if (!text) return { text: "Tandem: give Claude's message on stdin.", code: 1 };
-    return exchange(root, d, 'message', text);
+    if (!text) return { text: 'Tandem: give your comparison on stdin.', code: 1 };
+    return compare(root, d, text, overCap);
   }
-  if (sub === 'card') {
+  if (sub === 'round') {
     if (!d) return noneOpen;
-    if (d.status !== 'exchanging') return wrongState('present the card', 'exchanging (after the proposals)');
-    const draft = input();
-    if (!draft) return { text: 'Tandem: give your draft card on stdin. Codex checks it before the user sees it.', code: 1 };
-    return card(root, d, draft);
-  }
-  if (sub === 'adjust') {
-    if (!d) return noneOpen;
-    if (d.status !== 'awaiting-user') return wrongState('adjust', 'awaiting-user (after the card)');
-    const note = input();
-    if (!note) return { text: "Tandem: give the user's note on stdin, verbatim.", code: 1 };
-    d.stage += 1;
-    d.roundTrips = 0;
-    d.status = 'exchanging';
-    d.stageStartCost = spend(d, { cost: 0, unknown: false }).total; // this turn's Claude tokens belong to the new stage
-    d.card = null; // the old card no longer stands: approval needs a new one
-    d.messages.push({ role: 'user', kind: 'note', text: note, stage: d.stage, at: new Date().toISOString() });
+    if (d.status !== 'awaiting-user') return wrongState('start another round', 'awaiting-user (after an assessment)');
+    const feedback = input();
+    if (!feedback) return { text: "Tandem: give the user's feedback on stdin, verbatim.", code: 1 };
+    d.round += 1;
+    d.status = 'evaluating';
+    d.roundStartCost = spend(d, { cost: 0, unknown: false }).total; // this turn's Claude tokens belong to the new round
+    d.assessment = null;
+    d.capExtensions = 0;
+    d.messages.push({ role: 'user', kind: 'feedback', text: feedback, round: d.round, at: new Date().toISOString() });
     saveDiscussion(root, d);
-    appendLog(root, d, `### The user (adjust, starts stage ${d.stage})\n\n${note}`);
+    appendLog(root, d, `## The user's feedback (starts round ${d.round})\n\n${feedback}`);
     const cfg = loadConfig(root);
     return {
       text:
-        `Tandem: stage ${d.stage} of discussion ${d.id} started with the user's note. ` +
-        `Fresh limits: ${cfg.maxRoundTrips} round trips or ${fmtUsd(cfg.maxStageCostUsd)}. Now send your message to Codex with \`discuss reply\`.\n` +
-        `Cost so far: ${spendLine(d, liveClaude(root), cfg)}`,
+        `Tandem: round ${d.round} of discussion ${d.id} started with the user's feedback. ` +
+        "Next: write your new evaluation, taking the feedback into account, and send it with `discuss evaluate`. Codex evaluates independently again.\n" +
+        `Cost: ${spendLine(d, liveClaude(root), cfg)}`,
       code: 0,
     };
   }
@@ -860,9 +836,7 @@ async function discuss(argv) {
     if (!d) return { text: 'Tandem: no discussion is open.', code: 0 };
     const cfg = loadConfig(root);
     return {
-      text:
-        `Tandem discuss ${d.id}: ${d.topic}\nState: ${d.status} · stage ${d.stage} · ${d.roundTrips} of ${cfg.maxRoundTrips} round trips used. ` +
-        `Cost so far: ${spendLine(d, liveClaude(root), cfg)}\n${hint(d)}\nConversation: ${rel(root, logPath(root, d))}`,
+      text: `Tandem discuss ${d.id}: ${d.topic}\nState: ${d.status} · round ${d.round}\nCost: ${spendLine(d, liveClaude(root), cfg)}\n${hint(d)}\nConversation: ${rel(root, logPath(root, d))}`,
       code: 0,
     };
   }
@@ -870,28 +844,26 @@ async function discuss(argv) {
     if (!d) return noneOpen;
     const outcome = (args[0] || '').toLowerCase();
     if (!['approved', 'rejected'].includes(outcome)) return { text: 'usage: tandem.mjs discuss end approved|rejected', code: 2 };
-    // Approval needs a card the user has seen. Rejecting (cancelling) is always allowed.
-    if (outcome === 'approved' && (d.status !== 'awaiting-user' || !d.card)) return wrongState('approve', 'awaiting-user (after the card)');
+    // Approval needs an assessment the user has seen. Rejecting (cancelling) is always allowed.
+    if (outcome === 'approved' && (d.status !== 'awaiting-user' || !d.assessment)) return wrongState('approve', 'awaiting-user (after an assessment)');
     // This turn's Claude tokens so far belong to the discussion; anything after closing does not.
     recordClaudeSinceMark(root, d, null, '');
     d.status = outcome;
     d.endedAt = new Date().toISOString();
     saveDiscussion(root, d);
     const line = spendLine(d, { cost: 0, unknown: false });
-    const what = outcome === 'approved' ? `approved (${d.card.label})` : outcome;
-    appendLog(root, d, `---\n\n_Closed: ${what} by the user (${d.endedAt.slice(0, 16).replace('T', ' ')} UTC). Cost: ${line}_`);
-    return { text: `Tandem: discussion ${d.id} closed (${outcome}). It cost ${line}\nConversation: ${rel(root, logPath(root, d))}`, code: 0 };
+    appendLog(root, d, `---\n\n_Closed: ${outcome} by the user after round ${d.round} (${d.endedAt.slice(0, 16).replace('T', ' ')} UTC). Cost: ${line}_`);
+    return { text: `Tandem: discussion ${d.id} closed (${outcome}) after ${d.round} round${d.round > 1 ? 's' : ''}. It cost ${line}\nConversation: ${rel(root, logPath(root, d))}`, code: 0 };
   }
-  return { text: 'usage: tandem.mjs discuss start [--topic text] | propose | reply | card | adjust | status | end approved|rejected', code: 2 };
+  return { text: 'usage: tandem.mjs discuss start [--topic text] | evaluate [--over-cap] | compare [--over-cap] | round | status | end approved|rejected', code: 2 };
 }
 
 // What the open discussion is waiting for.
 function hint(d) {
   return {
-    proposing: 'Waiting for your sealed proposal: `discuss propose`.',
-    exchanging: 'Keep talking with `discuss reply`, or send your draft card with `discuss card`.',
-    'awaiting-user':
-      "Waiting for the user's decision: `discuss end approved`, `discuss adjust` with their note, or `discuss end rejected`.",
+    evaluating: 'Waiting for your sealed evaluation: `discuss evaluate`.',
+    comparing: 'Waiting for your comparison: `discuss compare`.',
+    'awaiting-user': "Waiting for the user's decision: another round (`discuss round` with their feedback), `discuss end approved`, or `discuss end rejected`.",
   }[d.status] || '';
 }
 
@@ -932,11 +904,14 @@ function recordClaudeSinceMark(root, d, transcriptPath, session) {
 
 // Records Claude's tokens for the turn that just ended, while a discussion is active. Claude's work outside
 // discussions is not charged to one.
+// While the discussion waits for the user, Claude's turns are not charged to it: the assessment turn was
+// recorded when the assessment was made, and unrelated work may happen before the user decides.
 function hookStop(input) {
   const root = projectRoot(input.cwd || process.cwd());
   const d = readDiscussion(root);
-  recordClaudeSinceMark(root, d, input.transcript_path, input.session_id);
-  if (d) saveDiscussion(root, d);
+  const working = d && d.status !== 'awaiting-user';
+  recordClaudeSinceMark(root, working ? d : null, input.transcript_path, input.session_id);
+  if (working) saveDiscussion(root, d);
   return null;
 }
 
@@ -1017,7 +992,7 @@ async function main() {
       process.stdout.write(usageReport() + '\n');
       return 0;
     }
-    process.stderr.write('usage: tandem.mjs discuss start [--topic text] | reply | adjust | status | end approved|rejected | usage\n');
+    process.stderr.write('usage: tandem.mjs discuss start [--topic text] | evaluate | compare | round | status | end approved|rejected | usage\n');
     return 2;
   } catch (e) {
     // Hooks must never wedge the session: they stay silent on any error.

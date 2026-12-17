@@ -8,7 +8,7 @@
     {
       "name": "tandem",
       "source": "./plugins/tandem",
-      "description": "Tandem AI: Claude and Codex propose independently, critique each other, and bring you one recommendation to approve, adjust or reject."
+      "description": "Tandem AI: Claude and Codex evaluate your task independently, compare once, and you steer each next round."
     }
   ]
 }

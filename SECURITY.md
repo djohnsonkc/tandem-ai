@@ -9,7 +9,7 @@ Please report security issues privately via GitHub: open the repository's **Secu
 Tandem is a Claude Code plugin. It runs on your machine and talks to two services: Anthropic, through your normal Claude Code session, and OpenAI, through the Codex CLI you have signed in to.
 
 **What goes to OpenAI (Codex):**
-- the brief Claude writes for the discussion, the messages Claude sends, your notes when you adjust, the conversation so far, and Claude's draft card
+- the brief Claude writes for the discussion, Claude's evaluations and comparisons (each evaluation only after Codex has written its own), your feedback between rounds, and the conversation so far
 - any file Codex chooses to read in your project or in cloned references. Codex runs with `--sandbox read-only`: it can read files but can't change anything. Read-only still means it *could* open a sensitive file, such as a `.env` file, if it decides to.
 
 **What goes to Anthropic (Claude):** whatever Claude reads or writes in your Claude Code session, as usual. Tandem only reads the session transcript locally, to count Claude's tokens.
@@ -26,8 +26,8 @@ Tandem is a Claude Code plugin. It runs on your machine and talks to two service
 
 - **Codex is read-only.** Every Codex run uses `--sandbox read-only`. On Windows, the unelevated sandbox allows reads and denies writes.
 - **No saved credentials for references.** GitHub URLs are cloned with every credential helper switched off and no password prompts. A private repo fails to clone instead of being cloned with your credentials. A test checks this against a real saved credential.
-- **Your approval is required.** A discussion can only be approved after Codex has checked a card and the card has been shown. Approving a recommendation is not permission for consequential changes: the skill tells Claude to ask for that separately.
-- **Limits.** Each stage stops at 3 round trips or about $1.00 of combined estimated cost. The limit is checked between turns.
+- **Every round ends with you.** A round is two Codex calls; a new round needs your feedback, and a discussion can only be approved after an assessment has been presented. Approving a recommendation is not permission for consequential changes: the skill tells Claude to ask for that separately.
+- **Cost cap.** Each round has a cap of about $1.00 of combined estimated cost, checked before each Codex call. At the cap, Tandem pauses; only your yes lets Codex continue, and each yes adds one more cap-sized allowance, never an unlimited one.
 
 ## Boundaries that rely on instructions only
 

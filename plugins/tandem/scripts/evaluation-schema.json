@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evaluation", "recommendation", "questionsForUser"],
+  "properties": {
+    "evaluation": { "type": "string" },
+    "recommendation": { "type": "string" },
+    "questionsForUser": { "type": "array", "items": { "type": "string" } }
+  }
+}

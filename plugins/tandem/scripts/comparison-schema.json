@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "agreements", "disagreements", "corrections", "recommendation", "questionsForUser", "anotherRound"],
+  "properties": {
+    "outcome": { "type": "string", "enum": ["agreement", "partial-agreement", "unresolved-disagreement", "insufficient-information"] },
+    "agreements": { "type": "array", "items": { "type": "string" } },
+    "disagreements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["point", "claude", "codex"],
+        "properties": {
+          "point": { "type": "string" },
+          "claude": { "type": "string" },
+          "codex": { "type": "string" }
+        }
+      }
+    },
+    "corrections": { "type": "array", "items": { "type": "string" } },
+    "recommendation": { "type": "string" },
+    "questionsForUser": { "type": "array", "items": { "type": "string" } },
+    "anotherRound": { "type": "string" }
+  }
+}
