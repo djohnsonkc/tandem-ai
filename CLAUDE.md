@@ -21,18 +21,33 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - Also model-invoked when the user asks for Codex's view or for the two agents to talk something through.
   - The user gives Claude whatever context the topic needs: files, constraints, URLs, a design skill to use.
 - **Tandem adds no built-in guidance.** For design topics, the user can point to a design skill. GitHub URLs in the conversation are shallow-cloned so Codex can read them.
-- **The conversation:**
-  - Claude writes an opening message: the topic, the context, and its own view, formed before hearing Codex's.
-  - `tandem.mjs discuss start|reply|adjust` sends Claude's message to Codex. Each Codex reply has a message, a `status` (`continue`, `agree` or `needs-user`), Codex's current position, open disagreements and questions for the user.
-  - Claude drives the loop within its own turn and posts a one-line update per exchange.
-  - Codex is read-only, and can read the project to ground its view.
-  - Each turn resends the conversation (verified `codex exec` flags only). `codex exec resume` is a later speed-up, once it's verified on a real install.
-- **Limits per stage:** **3 round trips** or **$0.50 combined** (Codex plus Claude), whichever comes first.
+- **Positioning (approved 2026-12-17, from the ChatGPT brief):** "Two agents. One vision." plus "Both think. Both contribute. You decide." No agent permanently owns design or implementation.
+- **The conversation:** independent proposals first, then exchange (approved 2026-12-17).
+  1. **The brief:** Claude writes a shared brief with the topic, the context and the question, and no opinions (`discuss start`).
+  2. **Sealed proposal:** Claude commits its own proposal (`discuss propose`). Tandem seals it.
+  3. **Independent proposal:** Codex proposes from the brief alone. Its prompt never contains Claude's proposal; a test enforces this.
+  4. **Reveal:** both proposals are revealed. This is round trip 1.
+  5. **Exchange:** `discuss reply` sends Claude's critique or reply. Codex critiques Claude's proposal in return, and both credit the strongest ideas whichever side they came from.
+  - **Each Codex reply** has a message, a `status` (`continue`, `agree` or `needs-user`), Codex's current position, open disagreements and questions for the user.
+  - **Claude drives the loop** within its own turn and posts a one-line update per exchange.
+  - **Codex is read-only,** and can read the project to ground its view.
+  - **Each turn resends the conversation,** using only verified `codex exec` flags. `codex exec resume` is a later speed-up, once it has been measured.
+- **Explicit states, enforced in code:**
+  - `start` → proposing
+  - `propose` → exchanging
+  - `reply` keeps it exchanging
+  - `card` → awaiting-user
+  - `adjust` → exchanging (a new stage)
+  - `end approved`: only from awaiting-user, so approval needs a card the user has seen
+  - `end rejected`: from any open state (cancelling)
+  - a new `start` supersedes the open discussion
+  - Commands in the wrong state are refused, with a hint about what the discussion is waiting for.
+- **Limits per stage:** **3 round trips** (the proposals count as one) or **$1.00 combined** (Codex plus Claude), whichever comes first. Changed from $0.50 on 2026-12-17, after a live test in a long session where Claude's share alone passed $0.50.
   - Configurable as `maxRoundTrips` and `maxStageCostUsd` in `.tandem/config.json`.
   - The cost check includes Claude's tokens so far in the current turn, read live from the transcript.
   - Every send is checked first. One Codex run can take a stage slightly past the limit; the card shows the real figure.
-- **The card:** when they agree, when either needs the user, or when a limit is hit, Claude presents:
-  - the joint recommendation
+- **The card:** when they agree, when either needs the user, or when a limit is hit, Claude runs `discuss card` and presents:
+  - the joint recommendation, with each key idea credited to Claude, Codex or both
   - what they agree on
   - where they still disagree, as Claude's view versus Codex's view
   - questions only the user can answer
@@ -40,7 +55,7 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 - **The user decides:**
   - **Approve:** `discuss end approved`. Claude then acts on what was approved, and offers to record a lasting decision in `.tandem/decisions.md`.
   - **Adjust:** `discuss adjust` puts the user's note, verbatim, into the same conversation and starts a new stage with fresh limits.
-  - **Reject:** `discuss end rejected`.
+  - **Reject:** `discuss end rejected`. Also how the user cancels at any point.
 - **Equal and honest:**
   - Each agent states its own view and the strongest counterargument to the joint position.
   - Disagreements are shown, never quietly settled.
@@ -67,12 +82,12 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
   - `prices.json`: Codex and Claude prices for cost estimates.
 - **Per-project files in `.tandem/`:**
   - **Worth committing:**
-    - `discussions/<id>.md`: the full conversation
     - `decisions.md`
     - `costs.csv`: the cost ledger
   - **Ignored by git:**
     - `refs/`: cloned references
-    - `discussion.json`: the active discussion's state and running totals
+    - `discussion.json`: the open discussion's state and running totals
+    - `discussions/<id>.md`: the full conversation. Ignored by default because it can hold code excerpts and private context; `keepDiscussions: true` in config lets it be committed.
 - **Machine-wide state** in `~/.claude/tandem/` (override with `TANDEM_DATA_DIR`):
   - `usage.jsonl`, for `/tandem:usage`
   - `turns/`: where each project's current turn starts in the transcript
@@ -82,10 +97,16 @@ Naming: the product is **Tandem AI**. The plugin id, command prefix and project 
 
 `codex exec --sandbox read-only` rejects every shell command ("blocked by policy") unless its Windows sandbox is on. Without it, Codex can't read a single project file. `runCodex` therefore passes `-c windows.sandbox=unelevated`, which allows reads and still denies writes (verified 2026-11-24, codex-cli 0.171). If every command is still blocked, the output carries a WARNING that Codex's view isn't grounded in the project.
 
+## Verified live (2026-12-17)
+
+- **One round trip against the real Codex,** using the earlier opening-message flow and `codex-cli 0.167.0-alpha.3.2` from the Codex desktop app: a schema-valid reply in 12.5 seconds, at about $0.04 of Codex cost.
+  - The `codex.exe` in `~/.codex/.sandbox-bin` (0.162) is incomplete: its tool host is missing, so Codex can't read anything. Tandem now warns when this happens. Use the npm CLI, or the `codex.exe` next to `codex-code-mode-host.exe`.
+- **Claude's live in-turn cost** is read mid-turn and counted toward the limit. In a long session it passed $0.50 by itself.
+
 ## Not yet verified
 
-- A live discussion end to end: reply quality, how fast it converges, and real token and cost figures.
-- Whether Claude's in-turn tokens are already in the transcript when `discuss reply` reads them mid-turn. If they lag, the live cost check undercounts, and the Stop hook still records the turn.
+- The independent-proposals flow with a real Codex: whether isolation changes the quality of the recommendation, compared with a single agent and with the earlier flow. Don't claim it improves quality until that has been measured.
+- A full end-to-end session through the installed plugin, with the hooks recording Claude's turns.
 - `codex exec resume` with Tandem's flags: `--output-schema`, `--sandbox read-only`, the Windows sandbox.
 - `-c model_reasoning_effort=<level>` (config `reasoningEffort`) as a speed setting.
 - Whether subagent turns appear in the main transcript.

@@ -97,159 +97,251 @@ beforeEach(() => {
 
 // ------------------------------------------------------------------ the conversation
 
-test("start sends Claude's opening message to a read-only Codex with the partner rules and reply schema", () => {
-  const r = discuss('start', 'Which database? My view: SQLite, it is simpler.', {}, ['--topic', 'Pick a database']);
+const BRIEF = 'Which database for the job queue? One box, about 1K jobs a day.';
+const PROPOSAL = 'SEALED-CLAUDE-PROPOSAL: SQLite, because it is one file and enough for 1K jobs a day.';
+// Start a discussion and capture both independent proposals (round trip 1).
+const open = (extra = {}, more = []) => {
+  discuss('start', BRIEF, {}, more);
+  return discuss('propose', PROPOSAL, extra);
+};
+
+test('start records the brief and waits for Claude\'s sealed proposal; Codex is not called yet', () => {
+  const r = discuss('start', BRIEF, {}, ['--topic', 'Pick a database']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /discussion d-\d{8}-\d{6} started: Pick a database/);
+  assert.match(r.stdout, /write your own proposal now, before you see Codex's/);
+  assert.equal(prompts().length, 0);
+  assert.equal(state().status, 'proposing');
+});
+
+test('independent proposals: Codex proposes from the brief alone and never sees Claude\'s sealed proposal', () => {
+  const r = open({}, ['--topic', 'Pick a database']);
   assert.equal(r.code, 0, r.stderr);
   const [call] = prompts();
-  assert.ok(call.args.includes('--sandbox') && call.args[call.args.indexOf('--sandbox') + 1] === 'read-only');
+  assert.match(call.prompt, /### The brief \(written by Claude for both of you; it holds no opinions\)\n\nWhich database for the job queue\?/);
+  assert.doesNotMatch(call.prompt, /SEALED-CLAUDE-PROPOSAL/);
+  assert.match(call.prompt, /This is the independent proposal\. Claude has already committed its own proposal/);
+  assert.match(r.stdout, /round trip 1 of 3 · independent proposals are in/);
+  assert.match(r.stdout, /Codex's independent proposal \(written without seeing yours\):\nI would pick Postgres/);
+  assert.match(r.stdout, /Next: Both proposals are in\. Compare them honestly/);
+  assert.equal(state().status, 'exchanging');
+});
+
+test("after the proposals, Codex sees both and is asked to critique Claude's", () => {
+  open();
+  discuss('reply', 'Postgres is sturdier, but one box makes SQLite enough.');
+  const second = prompts()[1].prompt;
+  assert.match(second, /### Claude's independent proposal \(sealed until both proposals were in\)\n\nSEALED-CLAUDE-PROPOSAL/);
+  assert.match(second, /### Your independent proposal \(Codex\)\n\nI would pick Postgres/);
+  assert.match(second, /### Claude\n\nPostgres is sturdier/);
+  assert.match(second, /critique Claude's proposal as candidly as Claude critiques yours\. Credit the strongest ideas/);
+  assert.match(second, /round trip 2 of 3/);
+});
+
+test('every Codex call is read-only, uses the partner rules and the reply schema', () => {
+  open({}, ['--topic', 'Pick a database']);
+  const [call] = prompts();
+  assert.equal(call.args[call.args.indexOf('--sandbox') + 1], 'read-only');
   assert.match(call.args[call.args.indexOf('--output-schema') + 1], /discuss-schema\.json$/);
   assert.match(call.prompt, /You are Codex, Claude's discussion partner/);
   assert.match(call.prompt, /# Discussion: Pick a database/);
-  assert.match(call.prompt, /### Claude\n\nWhich database\? My view: SQLite/);
-  assert.match(call.prompt, /round trip 1 of 3 in stage 1/);
-  assert.match(r.stdout, /Tandem discuss d-\d{8}-\d{6} · stage 1 · round trip 1 of 3 · Codex status: continue/);
-  assert.match(r.stdout, /Codex:\nI would pick Postgres/);
-  assert.match(r.stdout, /Codex's position: Use Postgres\./);
-  assert.match(r.stdout, /Open disagreements:\n- Claude prefers SQLite/);
-  assert.match(r.stdout, /Cost so far: Codex \$0\.05 · Claude \$0\.000 · total \$0\.05 \(this stage \$0\.05 of \$0\.50\)/);
-  assert.match(r.stdout, /Next: Reply with `discuss reply`/);
 });
 
-test('the topic defaults to the first line of the opening message', () => {
+test('the topic defaults to the first line of the brief', () => {
   discuss('start', '# Naming the CLI\nShould it be "td" or "tandem"?');
   assert.equal(state().topic, 'Naming the CLI');
 });
 
-test('each reply carries the whole conversation so far', () => {
-  discuss('start', 'Opening view.');
-  discuss('reply', 'Fair point on relations, but we have one user.');
-  const second = prompts()[1].prompt;
-  assert.match(second, /### Claude\n\nOpening view\.[\s\S]*### Codex\n\nI would pick Postgres[\s\S]*### Claude\n\nFair point on relations/);
-  assert.match(second, /round trip 2 of 3/);
+test('each reply shows position, disagreements, cost and what to do next', () => {
+  open();
+  const r = discuss('reply', 'two');
+  assert.match(r.stdout, /Tandem discuss d-[\d-]+ · stage 1 · round trip 2 of 3 · Codex status: continue/);
+  assert.match(r.stdout, /Codex:\nI would pick Postgres/);
+  assert.match(r.stdout, /Codex's position: Use Postgres\./);
+  assert.match(r.stdout, /Open disagreements:\n- Claude prefers SQLite/);
+  assert.match(r.stdout, /Cost so far: Codex \$0\.10 · Claude \$0\.000 · total \$0\.10 \(this stage \$0\.10 of \$1\.00\)/);
+  assert.match(r.stdout, /Next: Reply with `discuss reply`, or run `discuss card`/);
 });
 
-test('the conversation is saved as a readable record, and local state is ignored by git', () => {
-  discuss('start', 'Opening view.', {}, ['--topic', 'Pick a database']);
+test('the conversation is saved as a readable record, ignored by git by default', () => {
+  open({}, ['--topic', 'Pick a database']);
   const md = conversation();
   assert.match(md, /^# Discussion: Pick a database/);
-  assert.match(md, /### Claude\n\nOpening view\./);
-  assert.match(md, /### Codex \(continue\)\n\nI would pick Postgres[\s\S]*\*\*Position:\*\* Use Postgres\./);
+  assert.match(md, /## The brief\n\nWhich database/);
+  assert.match(md, /### Claude's independent proposal \(sealed until both were in\)\n\nSEALED-CLAUDE-PROPOSAL/);
+  assert.match(md, /### Codex's independent proposal\n\nI would pick Postgres[\s\S]*\*\*Position:\*\* Use Postgres\./);
   const gi = fs.readFileSync(path.join(repo, '.tandem', '.gitignore'), 'utf8');
-  assert.match(gi, /^refs\/$/m);
+  for (const line of ['refs/', 'discussion.json', 'discussions/']) assert.match(gi, new RegExp(`^${line.replace('.', '\\.')}$`, 'm'));
+});
+
+test('keepDiscussions: true lets conversations be committed', () => {
+  open();
+  write('.tandem/config.json', JSON.stringify({ keepDiscussions: true }));
+  discuss('reply', 'two');
+  const gi = fs.readFileSync(path.join(repo, '.tandem', '.gitignore'), 'utf8');
+  assert.doesNotMatch(gi, /^discussions\/$/m);
   assert.match(gi, /^discussion\.json$/m);
 });
 
-test('after 3 round trips nothing more is sent, and Claude is told to present the card', () => {
-  discuss('start', 'one');
-  discuss('reply', 'two');
-  const third = discuss('reply', 'three');
-  assert.match(third.stdout, /round trip 3 of 3/);
-  assert.match(third.stdout, /Next: Limit reached \(3 of 3 round trips used in this stage\)\. Present the card/);
-  assert.match(prompts()[2].prompt, /It is the last one/);
-  const fourth = discuss('reply', 'four');
-  assert.match(fourth.stdout, /not sent\. Limit reached/);
-  assert.equal(prompts().length, 3);
-});
+// ------------------------------------------------------------------ states and the user's decision
 
-test('the stage cost limit stops the conversation', () => {
-  write('.tandem/config.json', JSON.stringify({ maxStageCostUsd: 0.06 }));
-  discuss('start', 'one'); // $0.052
-  const second = discuss('reply', 'two'); // $0.104: over the limit after this reply
-  assert.match(second.stdout, /Next: Limit reached \(this stage has cost \$0\.10, at or over its \$0\.06 limit\)/);
-  assert.match(discuss('reply', 'three').stdout, /not sent/);
-  assert.equal(prompts().length, 2);
-});
-
-test("Claude's tokens so far in the turn count toward the combined limit", () => {
-  submit('discuss the db');
-  discuss('start', 'one'); // Codex $0.05
-  append(response('t1')); // Claude $0.19 so far this turn
-  append(response('t2'));
-  append(response('t3')); // Claude $0.56
-  const r = discuss('reply', 'two');
-  assert.match(r.stdout, /not sent\. Limit reached \(this stage has cost \$0\.61/);
-  assert.match(r.stdout, /Codex \$0\.05 · Claude \$0\.56 · total \$0\.61/);
-});
-
-test("Claude's work earlier in the turn, before the discussion started, is not counted", () => {
-  submit('look into the db, then discuss it with Codex');
-  append(response('pre1'), response('pre2'), response('pre3')); // $0.56 of unrelated work
-  const r = discuss('start', 'one');
-  assert.match(r.stdout, /Claude \$0\.000/);
+test('commands are only accepted in the right state', () => {
+  assert.match(discuss('reply', 'x').stdout, /no discussion is open/);
+  discuss('start', BRIEF);
+  assert.match(discuss('reply', 'x').stdout, /can't reply now\. The discussion is proposing/);
+  assert.match(discuss('card').stdout, /can't present the card now/);
+  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/);
+  discuss('propose', PROPOSAL);
+  assert.match(discuss('propose', 'again').stdout, /can't propose now\. The discussion is exchanging/);
+  assert.match(discuss('adjust', 'note').stdout, /can't adjust now/);
   assert.equal(prompts().length, 1);
 });
 
-test('agree and needs-user statuses tell Claude to present the card', () => {
-  const agree = discuss('start', 'one', { FAKE_CODEX_REVIEW: REPLY({ status: 'agree', disagreements: [] }) });
-  assert.match(agree.stdout, /Next: Codex agrees\. If you agree too, present the card/);
-  const needs = discuss('reply', 'two', { FAKE_CODEX_REVIEW: REPLY({ status: 'needs-user', questionsForUser: ['Is the data shared across teams?'] }) });
-  assert.match(needs.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
-  assert.match(needs.stdout, /Next: Codex needs the user's input\. Present the card/);
+test('the card moves the discussion to awaiting-user and nothing more goes to Codex', () => {
+  open({ FAKE_CODEX_REVIEW: REPLY({ questionsForUser: ['Is the data shared across teams?'] }) });
+  const c = discuss('card');
+  assert.match(c.stdout, /Tandem card for d-[\d-]+: /);
+  assert.match(c.stdout, /Codex's latest position: Use Postgres\./);
+  assert.match(c.stdout, /Open disagreements \(as Codex sees them\):\n- Claude prefers SQLite/);
+  assert.match(c.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
+  assert.match(c.stdout, /credit each idea to Claude, Codex or both/);
+  assert.equal(state().status, 'awaiting-user');
+  assert.match(discuss('reply', 'more').stdout, /can't reply now\. The discussion is awaiting-user/);
+  assert.match(discuss('status').stdout, /Waiting for the user's decision/);
+  assert.equal(prompts().length, 1);
 });
 
-test('adjust starts a new stage with fresh limits, and the user note reaches Codex verbatim', () => {
-  discuss('start', 'one');
-  discuss('reply', 'two');
-  discuss('reply', 'three');
-  const a = discuss('adjust', 'Go with Postgres, but keep it to one container.');
-  assert.match(a.stdout, /stage 2 of discussion d-[\d-]+ started/);
-  assert.match(a.stdout, /Fresh limits: 3 round trips or \$0\.50/);
-  const r = discuss('reply', 'Taking the note: one container.');
-  assert.match(r.stdout, /stage 2 · round trip 1 of 3/);
-  assert.match(r.stdout, /this stage \$0\.05 of \$0\.50/);
-  assert.match(prompts()[3].prompt, /### The user \(a note that starts stage 2\)\n\nGo with Postgres, but keep it to one container\./);
-});
-
-test('end approved closes the discussion and reports what it cost', () => {
+test('approval is only accepted after the card, and closes the discussion with its cost', () => {
   submit('discuss');
-  discuss('start', 'one');
+  open();
   append(response('t1'));
+  discuss('card');
   const e = discuss('end', '', {}, ['approved']);
   assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\)\. It cost Codex \$0\.05 · Claude \$0\.19 · total \$0\.24/);
-  assert.match(conversation(), /_Closed: approved by the user/);
-  assert.match(discuss('status').stdout, /no discussion is active/);
-  assert.match(discuss('reply', 'more').stdout, /no discussion is active/);
+  assert.match(conversation(), /_Card presented to the user[\s\S]*_Closed: approved by the user/);
+  assert.match(discuss('status').stdout, /no discussion is open/);
   assert.equal(rowsOf('claude-turn').length, 1);
   append(response('after')); // building after approval is not charged to the discussion
   stop();
   assert.equal(rowsOf('claude-turn').length, 1);
 });
 
-test('end needs approved or rejected', () => {
-  discuss('start', 'one');
-  assert.equal(discuss('end', '', {}, ['maybe']).code, 2);
+test('the user can cancel (reject) at any point', () => {
+  discuss('start', BRIEF);
   assert.match(discuss('end', '', {}, ['rejected']).stdout, /closed \(rejected\)/);
+  open();
+  assert.match(discuss('end', '', {}, ['rejected']).stdout, /closed \(rejected\)/);
+  assert.equal(discuss('end', '', {}, ['maybe']).code, 1); // nothing open any more
 });
 
-test('starting a new discussion closes the active one as superseded', () => {
-  discuss('start', 'first');
-  const r = discuss('start', 'second');
+test('end needs approved or rejected', () => {
+  open();
+  assert.equal(discuss('end', '', {}, ['maybe']).code, 2);
+});
+
+test('adjust starts a new stage with fresh limits, and the user note reaches Codex verbatim', () => {
+  open();
+  discuss('reply', 'two');
+  discuss('reply', 'three');
+  discuss('card');
+  const a = discuss('adjust', 'Go with Postgres, but keep it to one container.');
+  assert.match(a.stdout, /stage 2 of discussion d-[\d-]+ started/);
+  assert.match(a.stdout, /Fresh limits: 3 round trips or \$1\.00/);
+  assert.equal(state().status, 'exchanging');
+  const r = discuss('reply', 'Taking the note: one container.');
+  assert.match(r.stdout, /stage 2 · round trip 1 of 3/);
+  assert.match(r.stdout, /this stage \$0\.05 of \$1\.00/);
+  assert.match(prompts()[3].prompt, /### The user \(a note that starts stage 2\)\n\nGo with Postgres, but keep it to one container\./);
+});
+
+test('starting a new discussion closes the open one as superseded', () => {
+  open();
+  const r = discuss('start', 'second brief');
   assert.match(r.stdout, /Closed the previous discussion d-[\d-]+ \(superseded\)/);
 });
 
-test('a Codex failure is reported, the message is not counted, and it can be sent again', () => {
-  discuss('start', 'one');
-  const fail = discuss('reply', 'two', { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
+test('a discussion saved by the first lite version (status "active") carries on as exchanging', () => {
+  open();
+  const s = state();
+  s.status = 'active';
+  fs.writeFileSync(path.join(repo, '.tandem', 'discussion.json'), JSON.stringify(s));
+  assert.match(discuss('reply', 'two').stdout, /round trip 2 of 3/);
+});
+
+// ------------------------------------------------------------------ limits
+
+test('after 3 round trips nothing more is sent, and Claude is told to present the card', () => {
+  open();
+  discuss('reply', 'two');
+  const third = discuss('reply', 'three');
+  assert.match(third.stdout, /round trip 3 of 3/);
+  assert.match(third.stdout, /Next: Limit reached \(3 of 3 round trips used in this stage\)\. Run `discuss card`/);
+  assert.match(prompts()[2].prompt, /It is the last one/);
+  assert.match(discuss('reply', 'four').stdout, /not sent\. Limit reached/);
+  assert.equal(prompts().length, 3);
+});
+
+test('the stage cost limit stops the conversation', () => {
+  write('.tandem/config.json', JSON.stringify({ maxStageCostUsd: 0.06 }));
+  open(); // $0.052
+  const second = discuss('reply', 'two'); // $0.104: over the limit after this reply
+  assert.match(second.stdout, /Next: Limit reached \(this stage has cost \$0\.10, at or over its \$0\.06 limit\)/);
+  assert.match(discuss('reply', 'three').stdout, /not sent/);
+  assert.equal(prompts().length, 2);
+});
+
+test("Claude's tokens so far in the turn count toward the combined $1.00 limit", () => {
+  submit('discuss the db');
+  open(); // Codex $0.05
+  for (let i = 0; i < 6; i++) append(response(`t${i}`)); // Claude 6 × $0.1864 = $1.12 so far this turn
+  const r = discuss('reply', 'two');
+  assert.match(r.stdout, /not sent\. Limit reached \(this stage has cost \$1\.17, at or over its \$1\.00 limit\)/);
+  assert.match(r.stdout, /Codex \$0\.05 · Claude \$1\.12 · total \$1\.17/);
+});
+
+test("Claude's work earlier in the turn, before the discussion started, is not counted", () => {
+  submit('look into the db, then discuss it with Codex');
+  for (let i = 0; i < 6; i++) append(response(`pre${i}`)); // $1.12 of unrelated work
+  const r = open();
+  assert.match(r.stdout, /Claude \$0\.000/);
+  assert.equal(prompts().length, 1);
+});
+
+test('agree and needs-user statuses send Claude to the card', () => {
+  open();
+  const agree = discuss('reply', 'two', { FAKE_CODEX_REVIEW: REPLY({ status: 'agree', disagreements: [] }) });
+  assert.match(agree.stdout, /Next: Codex agrees\. If you agree too, run `discuss card`/);
+  const needs = discuss('reply', 'three', { FAKE_CODEX_REVIEW: REPLY({ status: 'needs-user', questionsForUser: ['Is the data shared across teams?'] }) });
+  assert.match(needs.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
+  assert.match(needs.stdout, /Next: Codex needs the user's input\. Run `discuss card`/);
+});
+
+// ------------------------------------------------------------------ failures and references
+
+test('a Codex failure is reported, nothing is counted, and the proposal can be sent again', () => {
+  discuss('start', BRIEF);
+  const fail = discuss('propose', PROPOSAL, { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
   assert.equal(fail.code, 1);
   assert.match(fail.stdout, /Codex did not reply\. Codex exited with code 1: boom/);
-  assert.equal(state().roundTrips, 1);
-  assert.equal(state().messages.length, 2);
-  const retry = discuss('reply', 'two');
-  assert.match(retry.stdout, /round trip 2 of 3/);
+  assert.match(fail.stdout, /send it again with `discuss propose`/);
+  assert.equal(state().status, 'proposing');
+  assert.equal(state().roundTrips, 0);
+  assert.equal(state().messages.length, 1);
+  assert.match(discuss('propose', PROPOSAL).stdout, /independent proposals are in/);
 });
 
 test('a reply without a message is rejected as unusable', () => {
-  const r = discuss('start', 'one', { FAKE_CODEX_REVIEW: '{"status":"agree"}' });
+  const r = open({ FAKE_CODEX_REVIEW: '{"status":"agree"}' });
   assert.equal(r.code, 1);
   assert.match(r.stdout, /unusable reply/);
 });
 
 test('missing Codex sign-in is explained', () => {
-  const r = discuss('start', 'one', { FAKE_CODEX_EXIT: '1', FAKE_CODEX_USAGE: 'none', FAKE_CODEX_STDERR: 'ERROR: 401 Unauthorized' });
+  const r = open({ FAKE_CODEX_EXIT: '1', FAKE_CODEX_USAGE: 'none', FAKE_CODEX_STDERR: 'ERROR: 401 Unauthorized' });
   assert.match(r.stdout, /Run `codex login`/);
 });
 
-test('GitHub URLs in the opening message are cloned for Codex to read', () => {
+test('GitHub URLs in the brief are cloned for Codex to read', () => {
   const gh = path.join(base, 'gh');
   const src = path.join(gh, 'acme', 'design-skill');
   fs.mkdirSync(src, { recursive: true });
@@ -258,24 +350,24 @@ test('GitHub URLs in the opening message are cloned for Codex to read', () => {
   fs.writeFileSync(path.join(src, 'SKILL.md'), '# Inspired\n');
   g(['add', '.']);
   g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
-  const r = discuss('start', 'Design a landing page. Apply https://github.com/acme/design-skill (my favorite skill)', { TANDEM_GITHUB_BASE: gh });
+  const s = discuss('start', 'Design a landing page. Apply https://github.com/acme/design-skill (my favorite skill)', { TANDEM_GITHUB_BASE: gh });
+  assert.match(s.stdout, /References cloned for Codex: https:\/\/github\.com\/acme\/design-skill/);
+  const r = discuss('propose', PROPOSAL);
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.match(prompts()[0].prompt, /Reference folders cloned for this discussion[\s\S]*- https:\/\/github\.com\/acme\/design-skill \(.*my favorite skill.*\) → \.tandem\/refs\//);
-  const dir = state().refs[0].dir;
-  assert.ok(fs.existsSync(path.join(repo, dir, 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(repo, state().refs[0].dir, 'SKILL.md')));
 });
 
 test('a warning says so when Codex could not read the project', () => {
   for (const mode of ['blocked', 'no-host']) {
-    const r = discuss('start', 'one', { FAKE_CODEX_COMMANDS: mode });
-    assert.match(r.stdout, /WARNING: Codex could not read any project files/, mode);
+    assert.match(open({ FAKE_CODEX_COMMANDS: mode }).stdout, /WARNING: Codex could not read any project files/, mode);
   }
-  assert.doesNotMatch(discuss('start', 'one', { FAKE_CODEX_COMMANDS: 'ok' }).stdout, /WARNING/);
+  assert.doesNotMatch(open({ FAKE_CODEX_COMMANDS: 'ok' }).stdout, /WARNING/);
 });
 
 test('reasoningEffort and model settings are passed to Codex', () => {
   write('.tandem/config.json', JSON.stringify({ reasoningEffort: 'low', model: 'gpt-6-luna' }));
-  discuss('start', 'one');
+  open();
   const { args } = prompts()[0];
   assert.ok(args.includes('model_reasoning_effort=low'));
   assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-luna');
@@ -284,27 +376,27 @@ test('reasoningEffort and model settings are passed to Codex', () => {
 // ------------------------------------------------------------------ costs and the ledger
 
 test('every Codex reply is in the project ledger, with the topic, agent and discussion id', () => {
-  discuss('start', 'one', {}, ['--topic', 'Pick a database']);
+  open({}, ['--topic', 'Pick a database']);
   const id = state().id;
   const rows = ledger();
   assert.equal(rows[0], 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request,agent,cycle');
   assert.match(rows[1], new RegExp(`,discuss,ok,,codex default,gpt-6\\.2-sol,30000,20000,3000,0\\.0520,Pick a database,codex,${id}$`));
 });
 
-test("an older ledger from the full Tandem keeps its rows and gets the new columns", () => {
+test('an older ledger from the full Tandem keeps its rows and gets the new columns', () => {
   const old = 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request';
   const oldRow = '2026-11-24T00:00:00.000Z,design,ok,x-a,codex default,gpt-6.2-sol,1,0,1,0.0001,old';
   write('.tandem/costs.csv', `${old}\n${oldRow}\n`);
-  discuss('start', 'one');
+  open();
   const rows = ledger();
   assert.equal(rows[0], `${old},agent,cycle`);
   assert.equal(rows[1], oldRow);
   assert.match(rows[2], /,discuss,ok,/);
 });
 
-test("while a discussion is active, Claude's turn is recorded when it ends", () => {
+test("while a discussion is open, Claude's turn is recorded when it ends", () => {
   submit('discuss the db');
-  discuss('start', 'one', {}, ['--topic', 'Pick a database']);
+  open({}, ['--topic', 'Pick a database']);
   append(response('t1'));
   stop();
   const rows = rowsOf('claude-turn');
@@ -322,7 +414,7 @@ test('outside a discussion, Claude turns are not recorded', () => {
 
 test('a second Stop in the same turn does not count the tokens again', () => {
   submit('go');
-  discuss('start', 'one');
+  open();
   append(response('t1'));
   stop();
   stop();
@@ -331,7 +423,7 @@ test('a second Stop in the same turn does not count the tokens again', () => {
 
 test('a turn with no Claude responses records nothing', () => {
   submit('go');
-  discuss('start', 'one');
+  open();
   append(userLine('interrupted'));
   stop();
   assert.deepEqual(rowsOf('claude-turn'), []);
@@ -351,7 +443,7 @@ test('hooks print nothing and never fail, even on bad input or outside a git rep
 
 test('usage splits Codex replies and Claude turns', () => {
   submit('discuss');
-  discuss('start', 'one');
+  open();
   append(response('t1'));
   stop();
   const out = run(['usage']).stdout;

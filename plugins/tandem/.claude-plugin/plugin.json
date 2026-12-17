@@ -2,7 +2,16 @@
   "name": "tandem",
   "displayName": "Tandem AI",
   "version": "0.4.0-lite",
-  "description": "Two agents. One vision. Claude and Codex discuss any topic directly and bring you one recommendation; you approve, adjust or reject.",
-  "author": { "name": "djohnsonkc" },
-  "keywords": ["codex", "multi-agent", "discussion", "second-opinion", "collaboration"]
+  "description": "Two agents. One vision. Both think. Both contribute. You decide. Claude and Codex propose independently, critique each other, and bring you one recommendation to approve, adjust or reject.",
+  "author": {
+    "name": "djohnsonkc"
+  },
+  "keywords": [
+    "codex",
+    "multi-agent",
+    "discussion",
+    "second-opinion",
+    "collaboration"
+  ],
+  "license": "MIT"
 }
