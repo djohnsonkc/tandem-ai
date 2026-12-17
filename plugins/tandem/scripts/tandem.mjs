@@ -377,8 +377,10 @@ function runCodex({ root, prompt, cfg }) {
     child.on('error', (e) => finish({ ok: false, error: `Could not start Codex: ${e.message}`, usage: null }));
     child.on('close', (code) => {
       const { usage, lastMessage, commandsOk } = parseCodexEvents(stdout);
-      // Codex's sandbox refused its commands and none succeeded: it worked from the prompt alone.
-      const readBlocked = !commandsOk && /blocked by policy|exec_command failed/i.test(stderr + stdout);
+      // Codex's tools failed (sandbox refusal, or a tool host that couldn't start) and no command succeeded:
+      // it worked from the prompt alone.
+      const readBlocked =
+        !commandsOk && /blocked by policy|exec_command failed|failed to spawn|codex_core::tools::router/i.test(stderr + stdout);
       let raw = '';
       try {
         raw = fs.readFileSync(outFile, 'utf8');
@@ -505,7 +507,10 @@ function formatReply(d, reply, cfg, live, readBlocked) {
   if (reply.disagreements.length) lines.push('Open disagreements:', ...reply.disagreements.map((x) => `- ${x}`));
   if (reply.questionsForUser.length) lines.push('Questions for the user:', ...reply.questionsForUser.map((x) => `- ${x}`));
   if (readBlocked) {
-    lines.push('WARNING: Codex could not read any project files (its sandbox blocked every command), so its view is not grounded in the project.');
+    lines.push(
+      "WARNING: Codex could not read any project files (its tools were blocked or failed to start), so its view is not grounded in the project. " +
+        'If this repeats, point TANDEM_CODEX_CMD at a complete Codex install (the npm CLI, or the codex.exe next to codex-code-mode-host.exe).'
+    );
   }
   lines.push('', `Cost so far: ${spendLine(d, live, cfg)}`, `Next: ${nextStep(reply, d, cfg, live)}`, `Conversation: ${rel(d.root, logPath(d.root, d))}`);
   return lines.join('\n');

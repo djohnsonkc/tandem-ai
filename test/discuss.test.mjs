@@ -265,6 +265,14 @@ test('GitHub URLs in the opening message are cloned for Codex to read', () => {
   assert.ok(fs.existsSync(path.join(repo, dir, 'SKILL.md')));
 });
 
+test('a warning says so when Codex could not read the project', () => {
+  for (const mode of ['blocked', 'no-host']) {
+    const r = discuss('start', 'one', { FAKE_CODEX_COMMANDS: mode });
+    assert.match(r.stdout, /WARNING: Codex could not read any project files/, mode);
+  }
+  assert.doesNotMatch(discuss('start', 'one', { FAKE_CODEX_COMMANDS: 'ok' }).stdout, /WARNING/);
+});
+
 test('reasoningEffort and model settings are passed to Codex', () => {
   write('.tandem/config.json', JSON.stringify({ reasoningEffort: 'low', model: 'gpt-6-luna' }));
   discuss('start', 'one');

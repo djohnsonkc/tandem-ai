@@ -26,7 +26,11 @@ const usage =
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 emit({ type: 'thread.started', thread_id: 'fake' });
 emit({ type: 'turn.started' });
-if (process.env.FAKE_CODEX_COMMANDS === 'blocked') {
+if (process.env.FAKE_CODEX_COMMANDS === 'no-host') {
+  // Seen live with an incomplete Codex install (codex-cli 0.162): the shell tool's host is missing.
+  emit({ type: 'item.completed', item: { id: 'item_0', type: 'error', message: 'Code Mode is unavailable because failed to spawn code-mode host' } });
+  process.stderr.write('ERROR codex_core::tools::router: error=failed to spawn code-mode host C:\\x\\codex-code-mode-host.exe: The system cannot find the file specified. (os error 2)\n');
+} else if (process.env.FAKE_CODEX_COMMANDS === 'blocked') {
   process.stderr.write('ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(`powershell.exe -Command Get-ChildItem` rejected: blocked by policy)" }\n');
 } else if (process.env.FAKE_CODEX_COMMANDS === 'ok') {
   emit({ type: 'item.completed', item: { id: 'cmd_1', type: 'command_execution', command: 'Get-ChildItem', aggregated_output: 'src', exit_code: 0, status: 'completed' } });
