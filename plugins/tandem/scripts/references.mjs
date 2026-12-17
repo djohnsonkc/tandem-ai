@@ -1,10 +1,9 @@
-// Design references: GitHub repos are shallow-cloned (read-only, cached) so Codex can read their
-// components and styles; other web pages are screenshotted so Codex can see them.
+// References: GitHub repos (or a linked folder) mentioned in a discussion are shallow-cloned, read-only and
+// cached, so Codex can read them. Other URLs stay as text: Codex can't browse from its sandbox.
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { screenshot, VIEWPORTS } from './screenshots.mjs';
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_REFERENCES = 6;
@@ -15,7 +14,7 @@ const GH_RE = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/(tre
 export function extractReferences(text, { exclude = [] } = {}) {
   const seen = new Set();
   const refs = [];
-  // HTML comments hold the brief template's examples and hints, never real references.
+  // HTML comments hold template examples and hints, never real references.
   const visible = String(text || '').replace(/<!--[\s\S]*?-->/g, '');
   for (const line of visible.split(/\r?\n/)) {
     for (const m of line.matchAll(URL_RE)) {
@@ -88,29 +87,16 @@ export function fetchGithub(ref, refsDir) {
   return { ok: true, dir };
 }
 
-// Screenshot a reference website (desktop only). Cached for a day.
-export function fetchWeb(ref, shotsDir) {
-  const out = path.join(shotsDir, `ref-${crypto.createHash('sha1').update(ref.url).digest('hex').slice(0, 10)}.png`);
-  if (fresh(out)) return { ok: true, path: out };
-  return screenshot(ref.url, out, VIEWPORTS.desktop);
-}
-
-// Resolve every reference found in the given texts.
-export function prepareReferences(texts, { refsDir, shotsDir, exclude }) {
+// Clone every GitHub reference found in the given texts.
+export function prepareReferences(texts, { refsDir, exclude }) {
   const refs = extractReferences(texts.filter(Boolean).join('\n'), { exclude });
   const repos = [];
-  const images = [];
   const errors = [];
   for (const ref of refs) {
-    if (ref.type === 'github') {
-      const r = fetchGithub(ref, refsDir);
-      if (r.ok) repos.push({ ...ref, dir: r.dir });
-      else errors.push(r.error);
-    } else {
-      const r = fetchWeb(ref, shotsDir);
-      if (r.ok) images.push({ ...ref, path: r.path });
-      else errors.push(r.error);
-    }
+    if (ref.type !== 'github') continue;
+    const r = fetchGithub(ref, refsDir);
+    if (r.ok) repos.push({ ...ref, dir: r.dir });
+    else errors.push(r.error);
   }
-  return { repos, images, errors };
+  return { repos, errors };
 }

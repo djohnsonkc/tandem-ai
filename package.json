@@ -1,8 +1,8 @@
 {
   "name": "tandem",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "Tandem AI: a Claude Code plugin where Codex designs, Claude builds, and you decide",
+  "description": "Tandem AI (lite): a Claude Code plugin where Claude and Codex discuss any topic and you decide",
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs"

@@ -1,5 +1,5 @@
 ---
-description: Show tokens and estimated cost per agent (Codex runs, and Claude turns inside design cycles) for today, 7 days, 30 days and all time
+description: Show tokens and estimated cost per agent (Codex replies, and Claude turns during discussions) for today, 7 days, 30 days and all time
 disable-model-invocation: true
 allowed-tools: Bash(node:*)
 ---

@@ -1,5 +1,5 @@
 {
-  "description": "Tandem: when Claude finishes a turn that changed UI files, Codex reviews the UI/UX and shows you its findings. Claude sees them with your next message and acts only on what you ask for.",
+  "description": "Tandem: tracks Claude's token cost while a /tandem:discuss discussion is active. The prompt hook notes where each turn starts in the transcript; the Stop hook records the turn's tokens. Neither runs Codex or prints anything.",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -7,7 +7,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs\" hook-prompt",
-            "timeout": 30
+            "timeout": 10
           }
         ]
       }
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/tandem.mjs\" hook-stop",
-            "timeout": 600
+            "timeout": 30
           }
         ]
       }

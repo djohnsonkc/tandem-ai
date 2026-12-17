@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["message", "status", "position", "disagreements", "questionsForUser"],
+  "properties": {
+    "message": { "type": "string" },
+    "status": { "type": "string", "enum": ["continue", "agree", "needs-user"] },
+    "position": { "type": "string" },
+    "disagreements": { "type": "array", "items": { "type": "string" } },
+    "questionsForUser": { "type": "array", "items": { "type": "string" } }
+  }
+}

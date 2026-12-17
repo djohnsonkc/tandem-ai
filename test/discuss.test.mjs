@@ -1,0 +1,411 @@
+// /tandem:discuss: the Claude ⇄ Codex conversation, its limits, the user's decision, and cost tracking for
+// both agents (Codex runs, and Claude's tokens read from the session transcript).
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { normalizeModel, readClaudeUsage, summarizeClaudeUsage } from '../plugins/tandem/scripts/claude-usage.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = path.join(HERE, '..', 'plugins', 'tandem', 'scripts', 'tandem.mjs');
+const FAKE = path.join(HERE, 'fake-codex.mjs');
+const PRICES = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'plugins', 'tandem', 'scripts', 'prices.json'), 'utf8'));
+
+const REPLY = (over = {}) =>
+  JSON.stringify({
+    message: 'I would pick Postgres: the data is relational.',
+    status: 'continue',
+    position: 'Use Postgres.',
+    disagreements: ['Claude prefers SQLite for simplicity.'],
+    questionsForUser: [],
+    ...over,
+  });
+
+let base, repo, data, transcript, promptLog;
+
+function run(args, { input = '', extra = {} } = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+    cwd: repo,
+    input: typeof input === 'string' ? input : JSON.stringify(input),
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      TANDEM_DATA_DIR: data,
+      TANDEM_CODEX_CMD: `"${process.execPath}" "${FAKE}"`,
+      FAKE_CODEX_PROMPT_OUT: promptLog,
+      FAKE_CODEX_REVIEW: REPLY(),
+      ...extra,
+    },
+  });
+  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+
+const discuss = (sub, message = '', extra = {}, more = []) => run(['discuss', sub, ...more], { input: message, extra });
+const prompts = () => (fs.existsSync(promptLog) ? fs.readFileSync(promptLog, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : []);
+
+// One assistant response as Claude Code writes it: one transcript entry per content block, same usage on each.
+function response(id, { model = 'claude-opus-5-5', input = 100, write5m = 0, write1h = 20000, read = 30000, output = 1000, speed, blocks = 2 } = {}) {
+  const usage = {
+    input_tokens: input,
+    cache_creation_input_tokens: write5m + write1h,
+    cache_read_input_tokens: read,
+    output_tokens: output,
+    cache_creation: { ephemeral_5m_input_tokens: write5m, ephemeral_1h_input_tokens: write1h },
+    ...(speed ? { speed } : {}),
+  };
+  return Array.from({ length: blocks }, (_, i) =>
+    JSON.stringify({ type: 'assistant', uuid: `${id}-${i}`, requestId: `req-${id}`, message: { id, model, usage, content: [] } })
+  );
+}
+const userLine = (text) => JSON.stringify({ type: 'user', message: { role: 'user', content: text } });
+const append = (...lines) => fs.appendFileSync(transcript, lines.flat().join('\n') + '\n');
+const write = (f, s) => {
+  fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+  fs.writeFileSync(path.join(repo, f), s);
+};
+const S = { session_id: 'sess-1' };
+const submit = (prompt) => run(['hook-prompt'], { input: { ...S, cwd: repo, prompt, transcript_path: transcript } });
+const stop = () => run(['hook-stop'], { input: { ...S, cwd: repo, transcript_path: transcript } });
+const ledger = () => {
+  const f = path.join(repo, '.tandem', 'costs.csv');
+  return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim().split(/\r?\n/) : [];
+};
+const rowsOf = (kind) => ledger().filter((r) => r.includes(`,${kind},`));
+const state = () => JSON.parse(fs.readFileSync(path.join(repo, '.tandem', 'discussion.json'), 'utf8'));
+const conversation = () => {
+  const dir = path.join(repo, '.tandem', 'discussions');
+  return fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf8');
+};
+
+beforeEach(() => {
+  base = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-lite-'));
+  repo = path.join(base, 'repo');
+  data = path.join(base, 'data');
+  transcript = path.join(base, 'transcript.jsonl');
+  promptLog = path.join(base, 'prompts.jsonl');
+  fs.mkdirSync(repo);
+  const g = (a) => spawnSync('git', a, { cwd: repo });
+  g(['init', '-q']);
+  write('README.md', '# App\n');
+  g(['add', '.']);
+  g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
+  fs.writeFileSync(transcript, userLine('earlier work') + '\n' + response('m-old').join('\n') + '\n');
+});
+
+// ------------------------------------------------------------------ the conversation
+
+test("start sends Claude's opening message to a read-only Codex with the partner rules and reply schema", () => {
+  const r = discuss('start', 'Which database? My view: SQLite, it is simpler.', {}, ['--topic', 'Pick a database']);
+  assert.equal(r.code, 0, r.stderr);
+  const [call] = prompts();
+  assert.ok(call.args.includes('--sandbox') && call.args[call.args.indexOf('--sandbox') + 1] === 'read-only');
+  assert.match(call.args[call.args.indexOf('--output-schema') + 1], /discuss-schema\.json$/);
+  assert.match(call.prompt, /You are Codex, Claude's discussion partner/);
+  assert.match(call.prompt, /# Discussion: Pick a database/);
+  assert.match(call.prompt, /### Claude\n\nWhich database\? My view: SQLite/);
+  assert.match(call.prompt, /round trip 1 of 3 in stage 1/);
+  assert.match(r.stdout, /Tandem discuss d-\d{8}-\d{6} · stage 1 · round trip 1 of 3 · Codex status: continue/);
+  assert.match(r.stdout, /Codex:\nI would pick Postgres/);
+  assert.match(r.stdout, /Codex's position: Use Postgres\./);
+  assert.match(r.stdout, /Open disagreements:\n- Claude prefers SQLite/);
+  assert.match(r.stdout, /Cost so far: Codex \$0\.05 · Claude \$0\.000 · total \$0\.05 \(this stage \$0\.05 of \$0\.50\)/);
+  assert.match(r.stdout, /Next: Reply with `discuss reply`/);
+});
+
+test('the topic defaults to the first line of the opening message', () => {
+  discuss('start', '# Naming the CLI\nShould it be "td" or "tandem"?');
+  assert.equal(state().topic, 'Naming the CLI');
+});
+
+test('each reply carries the whole conversation so far', () => {
+  discuss('start', 'Opening view.');
+  discuss('reply', 'Fair point on relations, but we have one user.');
+  const second = prompts()[1].prompt;
+  assert.match(second, /### Claude\n\nOpening view\.[\s\S]*### Codex\n\nI would pick Postgres[\s\S]*### Claude\n\nFair point on relations/);
+  assert.match(second, /round trip 2 of 3/);
+});
+
+test('the conversation is saved as a readable record, and local state is ignored by git', () => {
+  discuss('start', 'Opening view.', {}, ['--topic', 'Pick a database']);
+  const md = conversation();
+  assert.match(md, /^# Discussion: Pick a database/);
+  assert.match(md, /### Claude\n\nOpening view\./);
+  assert.match(md, /### Codex \(continue\)\n\nI would pick Postgres[\s\S]*\*\*Position:\*\* Use Postgres\./);
+  const gi = fs.readFileSync(path.join(repo, '.tandem', '.gitignore'), 'utf8');
+  assert.match(gi, /^refs\/$/m);
+  assert.match(gi, /^discussion\.json$/m);
+});
+
+test('after 3 round trips nothing more is sent, and Claude is told to present the card', () => {
+  discuss('start', 'one');
+  discuss('reply', 'two');
+  const third = discuss('reply', 'three');
+  assert.match(third.stdout, /round trip 3 of 3/);
+  assert.match(third.stdout, /Next: Limit reached \(3 of 3 round trips used in this stage\)\. Present the card/);
+  assert.match(prompts()[2].prompt, /It is the last one/);
+  const fourth = discuss('reply', 'four');
+  assert.match(fourth.stdout, /not sent\. Limit reached/);
+  assert.equal(prompts().length, 3);
+});
+
+test('the stage cost limit stops the conversation', () => {
+  write('.tandem/config.json', JSON.stringify({ maxStageCostUsd: 0.06 }));
+  discuss('start', 'one'); // $0.052
+  const second = discuss('reply', 'two'); // $0.104: over the limit after this reply
+  assert.match(second.stdout, /Next: Limit reached \(this stage has cost \$0\.10, at or over its \$0\.06 limit\)/);
+  assert.match(discuss('reply', 'three').stdout, /not sent/);
+  assert.equal(prompts().length, 2);
+});
+
+test("Claude's tokens so far in the turn count toward the combined limit", () => {
+  submit('discuss the db');
+  discuss('start', 'one'); // Codex $0.05
+  append(response('t1')); // Claude $0.19 so far this turn
+  append(response('t2'));
+  append(response('t3')); // Claude $0.56
+  const r = discuss('reply', 'two');
+  assert.match(r.stdout, /not sent\. Limit reached \(this stage has cost \$0\.61/);
+  assert.match(r.stdout, /Codex \$0\.05 · Claude \$0\.56 · total \$0\.61/);
+});
+
+test("Claude's work earlier in the turn, before the discussion started, is not counted", () => {
+  submit('look into the db, then discuss it with Codex');
+  append(response('pre1'), response('pre2'), response('pre3')); // $0.56 of unrelated work
+  const r = discuss('start', 'one');
+  assert.match(r.stdout, /Claude \$0\.000/);
+  assert.equal(prompts().length, 1);
+});
+
+test('agree and needs-user statuses tell Claude to present the card', () => {
+  const agree = discuss('start', 'one', { FAKE_CODEX_REVIEW: REPLY({ status: 'agree', disagreements: [] }) });
+  assert.match(agree.stdout, /Next: Codex agrees\. If you agree too, present the card/);
+  const needs = discuss('reply', 'two', { FAKE_CODEX_REVIEW: REPLY({ status: 'needs-user', questionsForUser: ['Is the data shared across teams?'] }) });
+  assert.match(needs.stdout, /Questions for the user:\n- Is the data shared across teams\?/);
+  assert.match(needs.stdout, /Next: Codex needs the user's input\. Present the card/);
+});
+
+test('adjust starts a new stage with fresh limits, and the user note reaches Codex verbatim', () => {
+  discuss('start', 'one');
+  discuss('reply', 'two');
+  discuss('reply', 'three');
+  const a = discuss('adjust', 'Go with Postgres, but keep it to one container.');
+  assert.match(a.stdout, /stage 2 of discussion d-[\d-]+ started/);
+  assert.match(a.stdout, /Fresh limits: 3 round trips or \$0\.50/);
+  const r = discuss('reply', 'Taking the note: one container.');
+  assert.match(r.stdout, /stage 2 · round trip 1 of 3/);
+  assert.match(r.stdout, /this stage \$0\.05 of \$0\.50/);
+  assert.match(prompts()[3].prompt, /### The user \(a note that starts stage 2\)\n\nGo with Postgres, but keep it to one container\./);
+});
+
+test('end approved closes the discussion and reports what it cost', () => {
+  submit('discuss');
+  discuss('start', 'one');
+  append(response('t1'));
+  const e = discuss('end', '', {}, ['approved']);
+  assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\)\. It cost Codex \$0\.05 · Claude \$0\.19 · total \$0\.24/);
+  assert.match(conversation(), /_Closed: approved by the user/);
+  assert.match(discuss('status').stdout, /no discussion is active/);
+  assert.match(discuss('reply', 'more').stdout, /no discussion is active/);
+  assert.equal(rowsOf('claude-turn').length, 1);
+  append(response('after')); // building after approval is not charged to the discussion
+  stop();
+  assert.equal(rowsOf('claude-turn').length, 1);
+});
+
+test('end needs approved or rejected', () => {
+  discuss('start', 'one');
+  assert.equal(discuss('end', '', {}, ['maybe']).code, 2);
+  assert.match(discuss('end', '', {}, ['rejected']).stdout, /closed \(rejected\)/);
+});
+
+test('starting a new discussion closes the active one as superseded', () => {
+  discuss('start', 'first');
+  const r = discuss('start', 'second');
+  assert.match(r.stdout, /Closed the previous discussion d-[\d-]+ \(superseded\)/);
+});
+
+test('a Codex failure is reported, the message is not counted, and it can be sent again', () => {
+  discuss('start', 'one');
+  const fail = discuss('reply', 'two', { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
+  assert.equal(fail.code, 1);
+  assert.match(fail.stdout, /Codex did not reply\. Codex exited with code 1: boom/);
+  assert.equal(state().roundTrips, 1);
+  assert.equal(state().messages.length, 2);
+  const retry = discuss('reply', 'two');
+  assert.match(retry.stdout, /round trip 2 of 3/);
+});
+
+test('a reply without a message is rejected as unusable', () => {
+  const r = discuss('start', 'one', { FAKE_CODEX_REVIEW: '{"status":"agree"}' });
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /unusable reply/);
+});
+
+test('missing Codex sign-in is explained', () => {
+  const r = discuss('start', 'one', { FAKE_CODEX_EXIT: '1', FAKE_CODEX_USAGE: 'none', FAKE_CODEX_STDERR: 'ERROR: 401 Unauthorized' });
+  assert.match(r.stdout, /Run `codex login`/);
+});
+
+test('GitHub URLs in the opening message are cloned for Codex to read', () => {
+  const gh = path.join(base, 'gh');
+  const src = path.join(gh, 'acme', 'design-skill');
+  fs.mkdirSync(src, { recursive: true });
+  const g = (a) => spawnSync('git', a, { cwd: src });
+  g(['init', '-q']);
+  fs.writeFileSync(path.join(src, 'SKILL.md'), '# Inspired\n');
+  g(['add', '.']);
+  g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
+  const r = discuss('start', 'Design a landing page. Apply https://github.com/acme/design-skill (my favorite skill)', { TANDEM_GITHUB_BASE: gh });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(prompts()[0].prompt, /Reference folders cloned for this discussion[\s\S]*- https:\/\/github\.com\/acme\/design-skill \(.*my favorite skill.*\) → \.tandem\/refs\//);
+  const dir = state().refs[0].dir;
+  assert.ok(fs.existsSync(path.join(repo, dir, 'SKILL.md')));
+});
+
+test('reasoningEffort and model settings are passed to Codex', () => {
+  write('.tandem/config.json', JSON.stringify({ reasoningEffort: 'low', model: 'gpt-6-luna' }));
+  discuss('start', 'one');
+  const { args } = prompts()[0];
+  assert.ok(args.includes('model_reasoning_effort=low'));
+  assert.equal(args[args.indexOf('-m') + 1], 'gpt-6-luna');
+});
+
+// ------------------------------------------------------------------ costs and the ledger
+
+test('every Codex reply is in the project ledger, with the topic, agent and discussion id', () => {
+  discuss('start', 'one', {}, ['--topic', 'Pick a database']);
+  const id = state().id;
+  const rows = ledger();
+  assert.equal(rows[0], 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request,agent,cycle');
+  assert.match(rows[1], new RegExp(`,discuss,ok,,codex default,gpt-6\\.2-sol,30000,20000,3000,0\\.0520,Pick a database,codex,${id}$`));
+});
+
+test("an older ledger from the full Tandem keeps its rows and gets the new columns", () => {
+  const old = 'date,run,status,outputs,model,priced_as,input_tokens,cached_input_tokens,output_tokens,est_cost_usd,request';
+  const oldRow = '2026-11-24T00:00:00.000Z,design,ok,x-a,codex default,gpt-6.2-sol,1,0,1,0.0001,old';
+  write('.tandem/costs.csv', `${old}\n${oldRow}\n`);
+  discuss('start', 'one');
+  const rows = ledger();
+  assert.equal(rows[0], `${old},agent,cycle`);
+  assert.equal(rows[1], oldRow);
+  assert.match(rows[2], /,discuss,ok,/);
+});
+
+test("while a discussion is active, Claude's turn is recorded when it ends", () => {
+  submit('discuss the db');
+  discuss('start', 'one', {}, ['--topic', 'Pick a database']);
+  append(response('t1'));
+  stop();
+  const rows = rowsOf('claude-turn');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0], new RegExp(`,claude-turn,ok,,claude-opus-5-5,claude-opus-5-5,50100,30000,1000,0\\.1864,Pick a database,claude,${state().id}$`));
+  assert.match(discuss('status').stdout, /Codex \$0\.05 · Claude \$0\.19 · total \$0\.24/);
+});
+
+test('outside a discussion, Claude turns are not recorded', () => {
+  submit('fix a typo');
+  append(response('t1'));
+  stop();
+  assert.deepEqual(rowsOf('claude-turn'), []);
+});
+
+test('a second Stop in the same turn does not count the tokens again', () => {
+  submit('go');
+  discuss('start', 'one');
+  append(response('t1'));
+  stop();
+  stop();
+  assert.equal(rowsOf('claude-turn').length, 1);
+});
+
+test('a turn with no Claude responses records nothing', () => {
+  submit('go');
+  discuss('start', 'one');
+  append(userLine('interrupted'));
+  stop();
+  assert.deepEqual(rowsOf('claude-turn'), []);
+});
+
+test('hooks print nothing and never fail, even on bad input or outside a git repo', () => {
+  const r = spawnSync(process.execPath, [SCRIPT, 'hook-stop'], { cwd: repo, input: 'not json', encoding: 'utf8', env: { ...process.env, TANDEM_DATA_DIR: data } });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
+  const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-nogit-'));
+  for (const sub of ['hook-prompt', 'hook-stop']) {
+    const h = spawnSync(process.execPath, [SCRIPT, sub], { cwd: plain, input: JSON.stringify({ ...S, cwd: plain, transcript_path: transcript }), encoding: 'utf8', env: { ...process.env, TANDEM_DATA_DIR: data } });
+    assert.equal(h.status, 0);
+    assert.equal(h.stdout, '');
+  }
+});
+
+test('usage splits Codex replies and Claude turns', () => {
+  submit('discuss');
+  discuss('start', 'one');
+  append(response('t1'));
+  stop();
+  const out = run(['usage']).stdout;
+  assert.match(out, /Codex \(discussion replies\)\nToday\s+1 replies\s+30\.0K in/);
+  assert.match(out, /Claude \(turns during discussions\)\nToday\s+1 turns\s+50\.1K in \(30\.0K cached\) \+ 1\.0K out · ≈\$0\.19/);
+});
+
+test('usage with no history', () => {
+  assert.match(run(['usage']).stdout, /no usage recorded yet/);
+});
+
+// ------------------------------------------------------------------ transcript reading and pricing
+
+test('each response is counted once, even though it spans several transcript entries', () => {
+  const r = readClaudeUsage(transcript, 0);
+  assert.equal(r.responses, 1);
+  assert.deepEqual(r.groups[0], { model: 'claude-opus-5-5', fast: false, input: 100, cacheWrite5m: 0, cacheWrite1h: 20000, cacheRead: 30000, output: 1000 });
+});
+
+test('reading starts at the given byte offset', () => {
+  const from = fs.statSync(transcript).size;
+  append(response('m-new', { output: 7 }));
+  const r = readClaudeUsage(transcript, from);
+  assert.equal(r.responses, 1);
+  assert.equal(r.groups[0].output, 7);
+});
+
+test('Claude pricing: input, 1h cache writes, cache reads and output at the model rates', () => {
+  const s = summarizeClaudeUsage(readClaudeUsage(transcript, 0), PRICES.claude);
+  // claude-opus-5-5: 100*$4 + 20000*$8 (1h write = 2x) + 30000*$0.20 + 1000*$20, per 1M = $0.1864
+  assert.equal(s.cost.toFixed(4), '0.1864');
+  assert.deepEqual(s.usage, { input: 50100, cachedInput: 30000, output: 1000, reasoning: 0 });
+});
+
+test('5-minute cache writes cost 1.25x input; totals without a breakdown are priced as 5-minute writes', () => {
+  fs.writeFileSync(
+    transcript,
+    JSON.stringify({ type: 'assistant', message: { id: 'a', model: 'claude-sonnet-5', usage: { input_tokens: 0, cache_creation_input_tokens: 1e6, cache_read_input_tokens: 0, output_tokens: 0 } } }) + '\n'
+  );
+  assert.equal(summarizeClaudeUsage(readClaudeUsage(transcript, 0), PRICES.claude).cost.toFixed(2), '2.50');
+});
+
+test('fast mode is priced at fast rates', () => {
+  fs.writeFileSync(transcript, response('f', { speed: 'fast' }).join('\n') + '\n');
+  // Input side doubles ($8 vs $4): 2 * $0.1664 = $0.3328; output at $40: $0.04. Total $0.3728.
+  assert.equal(summarizeClaudeUsage(readClaudeUsage(transcript, 0), PRICES.claude).cost.toFixed(4), '0.3728');
+});
+
+test('an unpriced model leaves the cost unknown but keeps the tokens', () => {
+  fs.writeFileSync(transcript, response('u', { model: 'claude-future-9' }).join('\n') + '\n');
+  const s = summarizeClaudeUsage(readClaudeUsage(transcript, 0), PRICES.claude);
+  assert.equal(s.cost, null);
+  assert.equal(s.usage.output, 1000);
+});
+
+test('model ids are normalized: context tags and date suffixes are dropped', () => {
+  assert.equal(normalizeModel('claude-opus-5-5[1m]'), 'claude-opus-5-5');
+  assert.equal(normalizeModel('claude-haiku-4-5-20251001'), 'claude-haiku-4-5');
+});
+
+test('an unreadable transcript returns null; malformed lines are skipped', () => {
+  assert.equal(readClaudeUsage(path.join(base, 'missing.jsonl'), 0), null);
+  fs.writeFileSync(transcript, 'not json\n{broken\n' + response('ok').join('\n') + '\n');
+  assert.equal(readClaudeUsage(transcript, 0).responses, 1);
+});
