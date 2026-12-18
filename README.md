@@ -2,6 +2,8 @@
 
 **Two AI perspectives. One human decision.**
 
+**[See how it works](https://djohnsonkc.github.io/tandem-ai/)** on the Tandem AI website.
+
 Tandem is a three-way conversation between you, Claude Code and OpenAI Codex, inside your normal Claude Code session. You ask. Claude thinks it through and sends Codex a short brief. Codex replies. Claude weighs that reply against its own view and gives you one recommendation. Then you decide, or ask again.
 
 ```
@@ -80,7 +82,7 @@ git clone https://github.com/djohnsonkc/tandem-ai.git
 
 **3. Start a new Claude Code session** and type `/tandem:` to see the commands.
 
-**Updating:** pull the clone, run `plugin marketplace update tandem`, and start a new session.
+**Updating:** pull the clone, run `plugin marketplace update tandem`, then `plugin update tandem@tandem`, and start a new session.
 
 **Removing:** run `plugin uninstall tandem@tandem`, then `plugin marketplace remove tandem`.
 
@@ -100,7 +102,8 @@ You can also just ask, for example *"get Codex's take on this migration plan"*.
    - one recommendation, and why
    - any meaningful disagreement, in Codex's own words
    - where they agree, what Codex added, and questions only you can answer, when that helps
-   - the cost
+   - what Claude will do if you approve
+   - the cost, and a link to Codex's full reply
 
 **Then you decide:**
 - **Ask again:** reply with your feedback, e.g. *"ask again: assume we'll have 3 servers next year"*. Claude sends Codex a new brief that includes it. If you bring new facts or requirements, Codex takes a fresh look. If you want the recommendation tested, Codex sees it and tries to find its weak points. Claude works out which from what you say.
@@ -111,19 +114,19 @@ Unresolved disagreement isn't a failure. The point is for you to be better infor
 
 ### Bringing your own context
 
-Tell Claude whatever the task needs: files, constraints, deadlines, links. **Public GitHub URLs are cloned so Codex can read them.** That's how you bring in a design skill you like:
+Tell Claude whatever the task needs: files, constraints, deadlines, links. **Public GitHub URLs in your first request are cloned so Codex can read them.** That's how you bring in a design skill you like:
 
 ```
 /tandem:discuss Three landing page concepts for this app. Apply my design skill:
 https://github.com/djohnsonkc/inspired-design/tree/main/skills/inspired-design
 ```
 
-Other URLs are passed along as text. Codex can't browse from its sandbox.
+Other URLs are passed along as text, and so are GitHub URLs you add when you ask again. Codex can't browse from its sandbox. To bring in a new repo, start a new discussion.
 
 ## Cost
 
 - **A round is one Codex call plus Claude's share.**
-  - In our first live test, Codex calls cost about $0.04–0.05 each at API rates.
+  - In our live tests so far, Codex calls cost about $0.04–0.05 each at API rates.
   - Claude's share depends mostly on how long your Claude Code session already is, because every Claude response re-reads the session.
 - **The brief is limited to 2,000 characters.** A longer one is refused before Codex is called.
   - It keeps Codex focused, and stops long context from piling up over several rounds.
@@ -136,7 +139,7 @@ Other URLs are passed along as text. Codex can't browse from its sandbox.
   - Every new round starts with a fresh cap.
 - **Each reply shows the cost so far,** for this round and the whole discussion, e.g. *"this round $0.09 so far (Tandem pauses before a Codex call at $1.00) · whole discussion $0.24 (Codex $0.09 · Claude $0.15) · Codex time 25s"*. Claude's final message isn't in that figure yet; it's added when its turn ends.
 - **`/tandem:usage`** shows totals per agent: today, the last 7 days, the last 30 days and all time.
-- **`.tandem/costs.csv`** is the project's ledger: one row per Codex call and per Claude turn.
+- **`.tandem/costs.csv`** is the project's ledger: one row per Codex call, and one for each Claude turn that called Codex or closed a discussion.
 - **The figures are estimates at API rates,** from [prices.json](plugins/tandem/scripts/prices.json). With a ChatGPT plan or a Claude subscription, usage counts against your plan's allowance instead of being billed per token.
 
 **Keeping it light:**
@@ -187,10 +190,10 @@ Optional, in `.tandem/config.json`:
 
 See [SECURITY.md](SECURITY.md) for the details. In short:
 
-- **What Codex receives:** Claude's briefs, which include your request and feedback, and its own earlier replies.
+- **What Codex receives:** Claude's briefs, its own earlier replies, and any project files it chooses to read. The briefs include your request and feedback, past decisions that apply, and Claude's recommendation when you want it challenged.
 - **Codex is read-only.** It runs `--sandbox read-only`, so it can read files in your project and in cloned references, but can't change anything. Read-only still means it *could* open a sensitive file.
 - **References are public only.** Tandem clones them with saved git credentials switched off, so a private repo URL fails to clone instead of being read with your credentials.
-- **Nothing is trusted as instructions.** Content from references and from either agent is treated as input to weigh.
+- **Content isn't meant to act as instructions.** Both agents are told to treat references and each other's messages as input to weigh. That's guidance, not enforcement, so only reference repositories you trust.
 
 ## Troubleshooting
 

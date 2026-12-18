@@ -25,14 +25,14 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - Removed for this reason:
     - a card-revision token for approvals
     - sealed evaluations and the comparison step (2026-12-18)
-  - silently skipping Codex's comparison at the cap (the user decides instead)
+    - silently skipping Codex's comparison at the cap (the user decides instead)
     - a separate Codex cost limit
     - quick, collaborative and deep modes
     - the multi-turn agent exchange
 - **One command: `/tandem:discuss <task and context>`.**
   - It is also model-invoked when the user asks for Codex's view or a second opinion.
   - The user gives Claude whatever context the task needs: files, constraints, URLs, a design skill to use.
-  - Tandem adds no built-in guidance. Public GitHub URLs in the brief are shallow-cloned so Codex can read them.
+  - Tandem adds no built-in guidance. Public GitHub URLs in the first brief are shallow-cloned so Codex can read them. URLs added in a later round are passed as text.
 - **A round** (one Codex call), as the user defined it on 2026-12-18:
   1. **The user asks.**
   2. **Claude thinks, then sends Codex a short brief:** `discuss start`, or `discuss round` when the user asks again (→ asking).
@@ -82,6 +82,7 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - `references.mjs`: shallow clones of public GitHub URLs. Every git call passes `NO_CREDENTIALS` (`-c credential.helper= -c core.askPass=`), so saved credentials are never used; a test proves it against a real stored credential.
   - `evaluation-schema.json`: the format Codex must return.
   - `prices.json`: Codex and Claude prices for cost estimates.
+- `index.html` and `assets/`: the website, self-contained with no build. `.github/workflows/deploy.yml` publishes them to GitHub Pages on every push to `main`.
 - **Per-project files in `.tandem/`:**
   - **Not ignored:**
     - `costs.csv`: the cost ledger

@@ -43,7 +43,7 @@ The brief has a hard limit of 2,000 characters (`maxBriefChars`). Tandem refuses
 - **The question:** the decision to make, what a good answer must settle, and what's out of scope.
 - **Where to look:** the exact files and lines that matter. Codex can read the project, so point to code instead of quoting it.
 - **Facts and constraints** Codex can't see for itself, including past decisions that apply. Label anything you're assuming.
-- **URLs** the user gave. Public GitHub URLs are cloned so Codex can read them.
+- **URLs** the user gave. Public GitHub URLs in this first brief are cloned so Codex can read them; in later rounds they aren't.
 
 Leave out anything that wouldn't change Codex's answer. **Keep your own opinion out of the first brief:** a brief that hints at your answer gets you an echo, not a second view.
 
