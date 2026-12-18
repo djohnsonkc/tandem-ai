@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0 (2026-12-18)
+
+- **A simpler flow, hosted by Claude.** You ask; Claude thinks and sends Codex a short brief; Codex replies; Claude weighs the reply and presents one recommendation; you decide or ask again.
+- **One Codex call per round, down from two.** Claude's sealed evaluation and the comparison step are gone.
+  - Codex no longer checks how Claude represents its view. Claude must show disagreements in Codex's words, and links to Codex's full reply.
+- **A limit on the brief:** 2,000 characters (`maxBriefChars`). A longer brief is refused before Codex is called, never trimmed.
+- **A target for Codex's reply:** about 2,000 characters (`targetReplyChars`). Longer replies are still shown in full.
+- **Fresh look or challenge.** When you ask again, Claude works out from your message whether Codex should assess the question afresh, without seeing Claude's opinion, or try to find weak points in Claude's recommendation.
+- **Natural replies.** Claude's answer fits the question instead of following a fixed format. Meaningful disagreements are always shown.
+- **Clearer costs.** The cost line shows this round and the whole discussion. The $1.00 cap is now described as what it is: a threshold checked before each Codex call, not a guaranteed limit.
+- **New tagline:** "Two AI perspectives. One human decision."
+- **Commands changed.** `discuss start` and `discuss round` now call Codex directly, and `discuss round` takes a new brief that includes your feedback. `discuss retry` sends the saved brief again after a failure or a cost-cap pause (`--over-cap`). `discuss evaluate` and `discuss compare` are gone. A discussion left open by 0.6.0 carries on.
+- **Cost fix.** Claude's work after Codex replies, weighing the reply and writing the recommendation, now counts toward the discussion.
+
 ## 0.6.0 (2026-12-17)
 
 - **Rounds that end with you.** A discussion is now a three-way conversation in rounds:

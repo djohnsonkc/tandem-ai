@@ -16,17 +16,6 @@ const PRICES = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'plugins', 'tand
 
 const EVAL = (over = {}) =>
   JSON.stringify({ evaluation: 'I would pick Postgres: the data is relational.', recommendation: 'Use Postgres.', questionsForUser: [], ...over });
-const COMPARE = (over = {}) =>
-  JSON.stringify({
-    outcome: 'agreement',
-    agreements: [],
-    disagreements: [],
-    corrections: [],
-    recommendation: 'Use Postgres.',
-    questionsForUser: [],
-    anotherRound: '',
-    ...over,
-  });
 
 let base, repo, data, transcript, promptLog;
 
@@ -102,100 +91,54 @@ beforeEach(() => {
 // ------------------------------------------------------------------ a round
 
 const BRIEF = 'Which database for the job queue? One box, about 1K jobs a day.';
-const MINE = 'SEALED-CLAUDE-EVALUATION: SQLite, because it is one file and enough for 1K jobs a day.';
-const MY_COMPARISON = 'We both see a small workload. I favor SQLite for simplicity; Codex favors Postgres for growth.';
-// Start a discussion and get both evaluations (Codex call 1).
-const open = (extra = {}, more = []) => {
-  discuss('start', BRIEF, {}, more);
-  return discuss('evaluate', MINE, extra);
-};
-// Send Claude's comparison and get Codex's (Codex call 2).
-const compareWith = (over = {}, extra = {}) => discuss('compare', MY_COMPARISON, { FAKE_CODEX_REVIEW: COMPARE(over), ...extra });
+const open = (extra = {}, more = []) => discuss('start', BRIEF, extra, more);
 
-test("start records the brief and waits for Claude's sealed evaluation; Codex is not called yet", () => {
-  const r = discuss('start', BRIEF, {}, ['--topic', 'Pick a database']);
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /discussion d-\d{8}-\d{6} started: Pick a database/);
-  assert.match(r.stdout, /write your own evaluation now, before you see Codex's/);
-  assert.equal(prompts().length, 0);
-  assert.equal(state().status, 'evaluating');
-});
-
-test("independent evaluations: Codex evaluates from the brief and never sees Claude's sealed evaluation", () => {
+test('start sends the brief to Codex, read-only, and returns its reply', () => {
   const r = open({}, ['--topic', 'Pick a database']);
   assert.equal(r.code, 0, r.stderr);
   const [call] = prompts();
   assert.equal(call.args[call.args.indexOf('--sandbox') + 1], 'read-only');
   assert.match(call.args[call.args.indexOf('--output-schema') + 1], /evaluation-schema\.json$/);
-  assert.match(call.prompt, /You are Codex, Claude's peer in a Tandem discussion/);
+  assert.match(call.prompt, /You are Codex, Claude's partner in a Tandem discussion/);
   assert.match(call.prompt, /# Discussion: Pick a database/);
-  assert.match(call.prompt, /### The brief \(written by Claude for both of you; it holds no opinions\)\n\nWhich database/);
-  assert.doesNotMatch(call.prompt, /SEALED-CLAUDE-EVALUATION/);
-  assert.match(call.prompt, /Round 1: give your own evaluation of the task\. Claude has sealed its own evaluation/);
-  assert.match(r.stdout, /Tandem discuss d-[\d-]+ · round 1 · both evaluations are in/);
-  assert.match(r.stdout, /Codex's evaluation \(written without seeing yours\):\nI would pick Postgres/);
+  assert.match(call.prompt, /### Round 1: Claude's brief\n\nWhich database/);
+  assert.match(call.prompt, /Round 1: answer Claude's latest brief with your own evaluation/);
+  assert.match(r.stdout, /Tandem discuss d-[\d-]+ · round 1 · Codex has replied/);
+  assert.match(r.stdout, /Codex's evaluation:\nI would pick Postgres/);
   assert.match(r.stdout, /Codex's recommendation: Use Postgres\./);
-  assert.match(r.stdout, /Cost: Codex \$0\.05 · Claude \$0\.000 · total \$0\.05 \(this round \$0\.05 of its \$1\.00 cap\)/);
-  assert.match(r.stdout, /Next: compare the two evaluations honestly/);
-  assert.equal(state().status, 'comparing');
-});
-
-test('the comparison: Codex sees both evaluations and Claude\'s comparison, and gives its own', () => {
-  open();
-  const c = compareWith({
-    outcome: 'partial-agreement',
-    agreements: ['The workload is small today.'],
-    disagreements: [{ point: 'Which database', claude: 'SQLite for simplicity.', codex: 'Postgres for growth.' }],
-    corrections: ['I favor Postgres for its tooling, not only for growth.'],
-    questionsForUser: ['Will the data be shared across teams?'],
-    anotherRound: 'Settle expected growth over 12 months.',
-  });
-  assert.equal(c.code, 0, c.stderr);
-  const call = prompts()[1];
-  assert.match(call.args[call.args.indexOf('--output-schema') + 1], /comparison-schema\.json$/);
-  assert.match(call.prompt, /### Round 1: Claude's evaluation\n\nSEALED-CLAUDE-EVALUATION/);
-  assert.match(call.prompt, /### Round 1: Codex's evaluation\n\nI would pick Postgres/);
-  assert.match(call.prompt, /### Round 1: Claude's comparison\n\nWe both see a small workload/);
-  assert.match(call.prompt, /Give your own comparison for the user/);
-  assert.match(c.stdout, /round 1 · assessment ready/);
-  assert.match(c.stdout, /Label: Partial agreement \(Codex's view/);
-  assert.match(c.stdout, /Agreed \(Codex\):\n- The workload is small today\./);
-  assert.match(c.stdout, /Disagreements \(Codex's wording\):\n- Which database\. Claude: SQLite for simplicity\. \/ Codex: Postgres for growth\./);
-  assert.match(c.stdout, /Codex corrects your comparison\. Show these word for word:\n- I favor Postgres for its tooling/);
-  assert.match(c.stdout, /Questions for the user:\n- Will the data be shared across teams\?/);
-  assert.match(c.stdout, /Codex on another round: Settle expected growth over 12 months\./);
-  assert.match(c.stdout, /Approving is not permission to make consequential changes/);
+  assert.match(r.stdout, /Cost: this round \$0\.05 so far \(Tandem pauses before a Codex call at \$1\.00\) · whole discussion \$0\.05 \(Codex \$0\.05 · Claude \$0\.000\)/);
+  assert.match(r.stdout, /present one recommendation to the user/);
+  assert.match(r.stdout, /Approving is not permission to make consequential changes/);
   assert.equal(state().status, 'awaiting-user');
 });
 
-test('a round makes exactly two Codex calls, then waits for the user', () => {
+test('a round makes exactly one Codex call, then waits for the user', () => {
   open();
-  compareWith();
-  assert.equal(prompts().length, 2);
-  assert.match(discuss('evaluate', 'more').stdout, /can't evaluate now\. The discussion is awaiting-user/);
-  assert.match(discuss('compare', 'more').stdout, /can't compare now/);
+  assert.match(discuss('retry').stdout, /can't retry now\. Waiting for the user's decision/);
   assert.match(discuss('status').stdout, /Waiting for the user's decision/);
-  assert.equal(prompts().length, 2);
+  assert.equal(prompts().length, 1);
+});
+
+test("Codex's questions for the user are shown", () => {
+  const r = open({ FAKE_CODEX_REVIEW: EVAL({ questionsForUser: ['Will other teams share the data?'] }) });
+  assert.match(r.stdout, /Questions for the user:\n- Will other teams share the data\?/);
+  assert.match(conversation(), /Questions for the user:\n- Will other teams share the data\?/);
 });
 
 test('the conversation is saved as a readable record, ignored by git by default', () => {
   open({}, ['--topic', 'Pick a database']);
-  compareWith();
   const md = conversation();
   assert.match(md, /^# Discussion: Pick a database/);
-  assert.match(md, /## The brief\n\nWhich database/);
-  assert.match(md, /## Round 1\n\n### Claude's evaluation \(sealed until both were in\)\n\nSEALED-CLAUDE-EVALUATION/);
+  assert.match(md, /## Round 1\n\n### Claude's brief\n\nWhich database/);
   assert.match(md, /### Codex's evaluation\n\nI would pick Postgres[\s\S]*\*\*Recommendation:\*\* Use Postgres\./);
-  assert.match(md, /### Claude's comparison\n\nWe both see[\s\S]*### Codex's comparison\n\nOutcome: Agreement/);
-  assert.match(md, /_Assessment presented to the user\._/);
   const gi = fs.readFileSync(path.join(repo, '.tandem', '.gitignore'), 'utf8');
   for (const line of ['refs/', 'discussion.json', 'discussions/']) assert.match(gi, new RegExp(`^${line.replace('.', '\\.')}$`, 'm'));
 });
 
 test('keepDiscussions: true lets conversations be committed', () => {
-  discuss('start', BRIEF);
+  open();
   write('.tandem/config.json', JSON.stringify({ keepDiscussions: true }));
-  discuss('evaluate', MINE);
+  discuss('round', 'again');
   const gi = fs.readFileSync(path.join(repo, '.tandem', '.gitignore'), 'utf8');
   assert.doesNotMatch(gi, /^discussions\/$/m);
   assert.match(gi, /^discussion\.json$/m);
@@ -206,32 +149,66 @@ test('the topic defaults to the first line of the brief', () => {
   assert.equal(state().topic, 'Naming the CLI');
 });
 
-// ------------------------------------------------------------------ more rounds and the user's decision
+// ------------------------------------------------------------------ the brief's character limit
 
-test("another round starts from the user's feedback, verbatim, and both evaluate independently again", () => {
-  open();
-  compareWith();
-  const r = discuss('round', 'Assume we will run 3 app servers next year.');
-  assert.match(r.stdout, /round 2 of discussion d-[\d-]+ started with the user's feedback/);
-  assert.equal(state().status, 'evaluating');
-  const e = discuss('evaluate', 'ROUND-2-SEALED: Postgres now.');
-  assert.match(e.stdout, /round 2 · both evaluations are in/);
-  const p = prompts()[2].prompt;
-  assert.match(p, /### The user's feedback \(starts round 2\)\n\nAssume we will run 3 app servers next year\./);
-  assert.match(p, /### Round 1: Claude's evaluation\n\nSEALED-CLAUDE-EVALUATION/); // last round is visible
-  assert.doesNotMatch(p, /ROUND-2-SEALED/); // this round's is sealed
-  assert.match(p, /Round 2: give your own evaluation of the task\. This is a new round: take the user's feedback above into account\./);
-  assert.match(e.stdout, /this round \$0\.05 of its \$1\.00 cap/);
+test('a brief over 2,000 characters is refused without calling Codex; one at the limit is sent', () => {
+  const over = discuss('start', 'x'.repeat(2001));
+  assert.equal(over.code, 1);
+  assert.match(over.stdout, /the brief is 2001 characters; the limit is 2000\. Codex was not called/);
+  assert.equal(prompts().length, 0);
+  assert.match(discuss('status').stdout, /no discussion is open/);
+  assert.equal(discuss('start', 'x'.repeat(2000)).code, 0);
+  assert.equal(prompts().length, 1);
 });
 
-test('approval needs an assessment, and closes the discussion with its cost', () => {
+test('a refused brief leaves the open discussion as it was', () => {
+  open();
+  const before = state();
+  assert.equal(discuss('start', 'x'.repeat(2001)).code, 1);
+  assert.equal(discuss('round', 'x'.repeat(2001)).code, 1);
+  assert.equal(discuss('round', '').code, 1);
+  assert.deepEqual(state(), before);
+  assert.equal(prompts().length, 1);
+});
+
+test('maxBriefChars changes the limit; an invalid value falls back to the default', () => {
+  write('.tandem/config.json', JSON.stringify({ maxBriefChars: 20 }));
+  assert.match(open().stdout, /the limit is 20\./);
+  write('.tandem/config.json', JSON.stringify({ maxBriefChars: 0 }));
+  assert.match(discuss('start', 'x'.repeat(2001)).stdout, /the limit is 2000\./);
+});
+
+test("Codex is asked for a short reply (targetReplyChars), and a longer one is still shown in full", () => {
+  const long = 'y'.repeat(2500);
+  const r = open({ FAKE_CODEX_REVIEW: EVAL({ evaluation: long }) });
+  assert.match(prompts()[0].prompt, /Aim for at most 2000 characters in your whole reply/);
+  assert.ok(r.stdout.includes(long));
+  write('.tandem/config.json', JSON.stringify({ targetReplyChars: 800 }));
+  open();
+  assert.match(prompts()[1].prompt, /Aim for at most 800 characters/);
+});
+
+// ------------------------------------------------------------------ asking again and the user's decision
+
+test('asking again sends the new brief, with the earlier brief and reply', () => {
+  open();
+  const r = discuss('round', 'The user says: assume 3 app servers next year.');
+  assert.match(r.stdout, /round 2 · Codex has replied/);
+  assert.match(r.stdout, /this round \$0\.05 so far \(.* at \$1\.00\) · whole discussion \$0\.10 \(Codex \$0\.10/);
+  const p = prompts()[1].prompt;
+  assert.match(p, /### Round 1: Claude's brief\n\nWhich database/);
+  assert.match(p, /### Round 1: Codex's evaluation\n\nI would pick Postgres[\s\S]*Recommendation: Use Postgres\./);
+  assert.match(p, /### Round 2: Claude's brief\n\nThe user says: assume 3 app servers next year\./);
+  assert.match(p, /Round 2: answer Claude's latest brief/);
+  assert.match(conversation(), /## Round 2\n\n### Claude's brief\n\nThe user says/);
+});
+
+test('approval closes the discussion with its cost', () => {
   submit('discuss');
   open();
   append(response('t1'));
-  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/);
-  compareWith();
   const e = discuss('end', '', {}, ['approved']);
-  assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\) after 1 round\. It cost Codex \$0\.10 · Claude \$0\.19 · total \$0\.29/);
+  assert.match(e.stdout, /discussion d-[\d-]+ closed \(approved\) after 1 round\. It cost \$0\.24 \(Codex \$0\.05 · Claude \$0\.19\)/);
   assert.match(conversation(), /_Closed: approved by the user after round 1/);
   assert.match(discuss('status').stdout, /no discussion is open/);
   assert.equal(rowsOf('claude-turn').length, 1);
@@ -240,29 +217,27 @@ test('approval needs an assessment, and closes the discussion with its cost', ()
   assert.equal(rowsOf('claude-turn').length, 1);
 });
 
-test("while the discussion waits for the user, Claude's other turns are not charged to it", () => {
+test('approval needs a reply from Codex in this round', () => {
+  open();
+  discuss('round', 'Look again.', { FAKE_CODEX_EXIT: '1' });
+  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/);
+});
+
+test('Claude weighing the reply is charged to the discussion; its later, unrelated turns are not', () => {
   submit('discuss');
   open();
-  append(response('t1'));
-  compareWith(); // the assessment records this turn's Claude tokens
+  append(response('weighing')); // after Codex's reply, in the same turn
+  stop();
   assert.equal(rowsOf('claude-turn').length, 1);
-  stop(); // the end of the assessment turn adds nothing new
   submit('unrelated: fix a typo'); // the user moves on without deciding
   append(response('unrelated'));
   stop();
   assert.equal(rowsOf('claude-turn').length, 1);
-  assert.match(discuss('status').stdout, /Claude \$0\.19 ·/);
-});
-
-test('after another round, approval needs that round\'s assessment', () => {
-  open();
-  compareWith();
-  discuss('round', 'Look again.');
-  assert.match(discuss('end', '', {}, ['approved']).stdout, /can't approve now/);
+  assert.match(discuss('status').stdout, /Claude \$0\.19\)/);
 });
 
 test('the user can reject (cancel) at any point', () => {
-  discuss('start', BRIEF);
+  open({ FAKE_CODEX_EXIT: '1' });
   assert.match(discuss('end', '', {}, ['rejected']).stdout, /closed \(rejected\)/);
   open();
   assert.match(discuss('end', '', {}, ['rejected']).stdout, /closed \(rejected\)/);
@@ -279,63 +254,69 @@ test('starting a new discussion closes the open one as superseded', () => {
   assert.match(discuss('start', 'second brief').stdout, /Closed the previous discussion d-[\d-]+ \(superseded\)/);
 });
 
-test('a discussion saved by an earlier version carries on in the matching state', () => {
+test('a discussion saved by 0.6.0 carries on in the matching state', () => {
   open();
-  const s = state();
-  s.status = 'exchanging';
-  fs.writeFileSync(path.join(repo, '.tandem', 'discussion.json'), JSON.stringify(s));
-  assert.match(compareWith().stdout, /assessment ready/);
+  const old = (status, messages) => fs.writeFileSync(path.join(repo, '.tandem', 'discussion.json'), JSON.stringify({ ...state(), status, messages }));
+  const brief = state().messages[0];
+  old('evaluating', [brief]);
+  assert.match(discuss('retry').stdout, /Codex has replied/);
+  // 0.6.0's comparison messages from Codex have no text
+  old('comparing', [brief, { role: 'codex', kind: 'comparison', outcome: 'agreement', round: 1 }]);
+  assert.match(discuss('round', 'again').stdout, /round 2 · Codex has replied/);
 });
 
 // ------------------------------------------------------------------ the round's cost cap
 
-test("Claude's tokens so far in the turn count toward the round's $1.00 cap", () => {
-  submit('discuss the db');
-  open(); // Codex $0.05
-  for (let i = 0; i < 6; i++) append(response(`t${i}`)); // Claude 6 × $0.1864 = $1.12 so far this turn
-  const c = compareWith();
-  assert.match(c.stdout, /paused before Codex's comparison\. The round's cost cap is reached \(this round has cost \$1\.17, at or over its \$1\.00 cap\)/);
-  assert.equal(prompts().length, 1); // the comparison call was not made
-  assert.equal(state().status, 'comparing'); // nothing skipped: the discussion stays where it was
-});
+// Round 2, in a turn where Claude has already spent $0.19.
+const againAfterSpending = (cap) => {
+  open();
+  write('.tandem/config.json', JSON.stringify(cap));
+  submit('ask again');
+  append(response('t1'));
+  return discuss('round', 'Look again.');
+};
 
-test('at the cap, Tandem pauses and asks whether Codex may finish, with the cost so far', () => {
-  write('.tandem/config.json', JSON.stringify({ maxRoundCostUsd: 0.1 }));
-  submit('discuss');
-  discuss('start', BRIEF);
-  append(response('t1')); // Claude $0.19 since the discussion started
-  const p = discuss('evaluate', MINE);
-  assert.match(p.stdout, /paused before Codex's evaluation\. The round's cost cap is reached/);
-  assert.match(p.stdout, /Ask the user: let Codex finish its evaluation\? That raises this round's cap by \$0\.10, to \$0\.20/);
-  assert.match(p.stdout, /`discuss evaluate --over-cap`/);
+test("Claude's tokens so far in the turn count; at the cap, Tandem pauses and asks, with the cost so far", () => {
+  const p = againAfterSpending({ maxRoundCostUsd: 0.1 });
+  assert.equal(p.code, 0);
+  assert.match(p.stdout, /paused before calling Codex\. The round's cost cap is reached \(this round has cost \$0\.19, at or over its \$0\.10 cap\)/);
+  assert.match(p.stdout, /Ask the user: let Codex reply\? That raises this round's cap by \$0\.10, to \$0\.20/);
+  assert.match(p.stdout, /`discuss retry --over-cap`/);
   assert.match(p.stdout, /If no, nothing more is spent/);
-  assert.equal(prompts().length, 0);
-  assert.equal(state().status, 'evaluating');
+  assert.equal(prompts().length, 1);
+  assert.equal(state().status, 'asking');
+  assert.match(discuss('retry').stdout, /paused before calling Codex/); // still paused without the user's yes
+  assert.equal(prompts().length, 1);
 });
 
-test('--over-cap lets Codex finish and adds exactly one more cap; then Tandem pauses again', () => {
+test('--over-cap sends the saved brief, adds exactly one more cap, and a new round starts fresh', () => {
+  againAfterSpending({ maxRoundCostUsd: 0.1 });
+  const c = discuss('retry', '', {}, ['--over-cap']);
+  assert.match(c.stdout, /round 2 · Codex has replied[\s\S]*a Codex call at \$0\.20\)/);
+  assert.match(prompts()[1].prompt, /### Round 2: Claude's brief\n\nLook again\./);
+  assert.match(conversation(), /The user let Codex reply; the round's cap is now \$0\.20/);
+  stop();
+  submit('ask again');
+  assert.match(discuss('round', 'once more').stdout, /this round \$0\.05 so far \(.* at \$0\.10\)/);
+});
+
+test('failed calls count toward the cap, and Tandem pauses again after each allowance', () => {
   write('.tandem/config.json', JSON.stringify({ maxRoundCostUsd: 0.05 }));
-  open(); // $0.052: at the cap
-  assert.match(compareWith().stdout, /paused before Codex's comparison/);
-  const c = discuss('compare', MY_COMPARISON, { FAKE_CODEX_REVIEW: COMPARE() }, ['--over-cap']);
-  assert.match(c.stdout, /assessment ready/);
-  assert.match(c.stdout, /this round \$0\.10 of its \$0\.10 cap/); // one extra $0.05, never an open tab
-  assert.match(conversation(), /The user let Codex finish its comparison; the round's cap is now \$0\.10/);
-  discuss('round', 'again'); // a new round starts with a fresh cap...
-  assert.match(discuss('evaluate', 'x').stdout, /round 2 · both evaluations are in[\s\S]*this round \$0\.05 of its \$0\.05 cap/);
-  assert.match(compareWith().stdout, /paused before Codex's comparison[\s\S]*to \$0\.10/); // ...and pauses again at it
+  const fail = { FAKE_CODEX_EXIT: '1' }; // still reports $0.052 of usage
+  open(fail);
+  assert.match(discuss('retry').stdout, /paused before calling Codex/);
+  assert.match(discuss('retry', '', fail, ['--over-cap']).stdout, /Codex did not reply/);
+  assert.match(discuss('retry').stdout, /paused before calling Codex[\s\S]*to \$0\.15/);
+  assert.equal(prompts().length, 2);
 });
 
 test('--over-cap below the cap changes nothing', () => {
-  discuss('start', BRIEF);
-  const e = discuss('evaluate', MINE, {}, ['--over-cap']);
-  assert.match(e.stdout, /this round \$0\.05 of its \$1\.00 cap/);
+  open({ FAKE_CODEX_EXIT: '1', FAKE_CODEX_USAGE: 'none' });
+  assert.match(discuss('retry', '', {}, ['--over-cap']).stdout, /this round \$0\.05 so far \(.* at \$1\.00\)/);
 });
 
 test('the older maxStageCostUsd setting is still honored', () => {
-  write('.tandem/config.json', JSON.stringify({ maxStageCostUsd: 0.05 }));
-  open();
-  assert.match(compareWith().stdout, /paused before Codex's comparison\. The round's cost cap is reached \(this round has cost \$0\.05, at or over its \$0\.05 cap\)/);
+  assert.match(againAfterSpending({ maxStageCostUsd: 0.05 }).stdout, /at or over its \$0\.05 cap/);
 });
 
 test("Claude's work earlier in the turn, before the discussion started, is not counted", () => {
@@ -348,24 +329,16 @@ test("Claude's work earlier in the turn, before the discussion started, is not c
 
 // ------------------------------------------------------------------ failures and references
 
-test('a Codex failure is reported, nothing is counted, and the evaluation can be sent again', () => {
-  discuss('start', BRIEF);
-  const fail = discuss('evaluate', MINE, { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
+test('a Codex failure is reported, and the saved brief can be sent again', () => {
+  const fail = open({ FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
   assert.equal(fail.code, 1);
-  assert.match(fail.stdout, /Codex did not evaluate\. Codex exited with code 1: boom/);
-  assert.match(fail.stdout, /send it again with `discuss evaluate`/);
-  assert.equal(state().status, 'evaluating');
+  assert.match(fail.stdout, /Codex did not reply\. Codex exited with code 1: boom/);
+  assert.match(fail.stdout, /send it again with `discuss retry`/);
+  assert.equal(state().status, 'asking');
   assert.equal(state().messages.length, 1);
-  assert.match(discuss('evaluate', MINE).stdout, /both evaluations are in/);
-});
-
-test('a failed comparison can be sent again', () => {
-  open();
-  const fail = compareWith({}, { FAKE_CODEX_EXIT: '1', FAKE_CODEX_STDERR: 'ERROR: boom' });
-  assert.equal(fail.code, 1);
-  assert.match(fail.stdout, /Codex did not compare/);
-  assert.equal(state().status, 'comparing');
-  assert.match(compareWith().stdout, /assessment ready/);
+  assert.match(discuss('round', 'x').stdout, /can't start another round now/);
+  assert.match(discuss('retry').stdout, /round 1 · Codex has replied/);
+  assert.match(prompts()[1].prompt, /Which database for the job queue/);
 });
 
 test('an evaluation without text is rejected as unusable', () => {
@@ -388,9 +361,8 @@ test('GitHub URLs in the brief are cloned for Codex to read', () => {
   fs.writeFileSync(path.join(src, 'SKILL.md'), '# Inspired\n');
   g(['add', '.']);
   g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init']);
-  const s = discuss('start', 'Design a landing page. Apply https://github.com/acme/design-skill (my favorite skill)', { TANDEM_GITHUB_BASE: gh });
-  assert.match(s.stdout, /References cloned for Codex: https:\/\/github\.com\/acme\/design-skill/);
-  const r = discuss('evaluate', MINE);
+  const r = discuss('start', 'Design a landing page. Apply https://github.com/acme/design-skill (my favorite skill)', { TANDEM_GITHUB_BASE: gh });
+  assert.match(r.stdout, /References cloned for Codex: https:\/\/github\.com\/acme\/design-skill/);
   assert.equal(r.code, 0, r.stdout + r.stderr);
   assert.match(prompts()[0].prompt, /Reference folders cloned for this discussion[\s\S]*- https:\/\/github\.com\/acme\/design-skill \(.*my favorite skill.*\) → \.tandem\/refs\//);
   assert.ok(fs.existsSync(path.join(repo, state().refs[0].dir, 'SKILL.md')));
@@ -445,7 +417,7 @@ test('an older ledger from the full Tandem keeps its rows and gets the new colum
   assert.match(rows[2], /,evaluation,ok,/);
 });
 
-test("while a discussion is open, Claude's turn is recorded when it ends", () => {
+test("Claude's turn is recorded when it ends", () => {
   submit('discuss the db');
   open({}, ['--topic', 'Pick a database']);
   append(response('t1'));
@@ -453,7 +425,7 @@ test("while a discussion is open, Claude's turn is recorded when it ends", () =>
   const rows = rowsOf('claude-turn');
   assert.equal(rows.length, 1);
   assert.match(rows[0], new RegExp(`,claude-turn,ok,,claude-opus-5-5,claude-opus-5-5,50100,30000,1000,0\\.1864,Pick a database,claude,${state().id}$`));
-  assert.match(discuss('status').stdout, /Codex \$0\.05 · Claude \$0\.19 · total \$0\.24/);
+  assert.match(discuss('status').stdout, /whole discussion \$0\.24 \(Codex \$0\.05 · Claude \$0\.19\)/);
 });
 
 test('outside a discussion, Claude turns are not recorded', () => {

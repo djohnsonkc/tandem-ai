@@ -1,30 +1,30 @@
 # Tandem AI
 
-**Two agents. One vision.**
+**Two AI perspectives. One human decision.**
 
-**Both think. Both contribute. You decide.**
-
-Tandem is a three-way conversation between you, Claude Code and OpenAI Codex, inside your normal Claude Code session. You give it a task. Claude and Codex each evaluate it on their own, compare notes once, and show you where they agree and where they don't. Then it's your turn: you ask for another round with your feedback, approve, or reject.
+Tandem is a three-way conversation between you, Claude Code and OpenAI Codex, inside your normal Claude Code session. You ask. Claude thinks it through and sends Codex a short brief. Codex replies. Claude weighs that reply against its own view and gives you one recommendation. Then you decide, or ask again.
 
 ```
- you: the task
+ you ask
    │
-   ├─▶ Claude evaluates ─┐
-   │                     ├─▶ they compare, once ─▶ you see both views:
-   ├─▶ Codex evaluates ──┘                          where they agree, where they differ
-   │      (independently: neither sees the other's first)
+   ▼
+ Claude thinks ──▶ short brief ──▶ Codex replies
+                                       │
+ one recommendation ◀── Claude weighs it
    │
- you: "another round: <your feedback>"  ·  approve  ·  reject
+   ▼
+ you: approve  ·  reject  ·  ask again
 ```
 
 **Every round ends with you.** The agents never go another round by themselves. You decide how deep to go, so you also decide what it costs.
 
 ## Why this works
 
-- **Two independent opinions, not an echo.** Each agent evaluates before seeing the other's view, so you get real second opinions.
-- **Disagreement is surfaced, not smoothed over.** You see each point where they differ, with each agent's position in its own words.
-- **You steer every round.** Reply naturally: *"I agree with Codex on that"*, *"Claude's approach, but address Codex's concern"*, *"neither, try another direction"*, or *"good, let's do it"*.
-- **Predictable cost.** A round is two Codex calls plus Claude's share, typically a few cents to a few tens of cents. Every round has a $1.00 cap, and nothing ever runs without one.
+- **A second view, not an echo.** Claude forms its own view first, and is told to keep it out of the first brief, so Codex isn't led to the same answer.
+- **One clear recommendation.** You don't have to referee two essays. Claude tells you what it recommends and what Codex added.
+- **Better decisions, not consensus.** Two AI models agreeing doesn't make them right. Where Codex meaningfully disagrees, you see its position in its own words and why Claude came down where it did. Codex's full reply is always one click away.
+- **You steer every round.** Reply naturally: *"go with Codex on that"*, *"ask again, but assume 3 servers"*, or *"good, let's do it"*.
+- **Predictable cost.** A round is one Codex call plus Claude's share. The brief has a length limit, and Tandem checks each round against a $1.00 cap before calling Codex.
 
 Use it for anything where a second opinion helps:
 - a design concept
@@ -93,28 +93,17 @@ git clone https://github.com/djohnsonkc/tandem-ai.git
 You can also just ask, for example *"get Codex's take on this migration plan"*.
 
 **One round:**
-1. **Brief.** Claude writes a neutral brief:
-   - your task, word for word
-   - the facts
-   - your preferences and constraints
-   - assumptions to check
-   - the question, with no hint of an answer
-
-   It includes any past decisions from `.tandem/decisions.md` that apply.
-2. **Evaluate.** Claude writes its evaluation and Tandem seals it. Codex evaluates independently, reading your project as needed. Neither sees the other's evaluation first.
-3. **Compare, once.** Claude compares the two. Then Codex gives its own comparison, and corrects anything Claude got wrong about its view.
-4. **Your turn.** You see:
-   - each agent's view
-   - where they agree
-   - where they disagree, as Claude's position versus Codex's, in Codex's own words
-   - questions only you can answer
-   - whether either thinks another round would help
+1. **Think.** Claude reads what it needs, including any past decisions in `.tandem/decisions.md`, and forms its own view.
+2. **Brief.** Claude sends Codex a brief of up to 2,000 characters: what you asked, the question to settle, the files to look at, and the facts and constraints that matter.
+3. **Reply.** Codex reads your project as needed and replies once with its own evaluation.
+4. **Recommendation.** Claude weighs the reply and answers you naturally, at a length that fits the question. You get:
+   - one recommendation, and why
+   - any meaningful disagreement, in Codex's own words
+   - where they agree, what Codex added, and questions only you can answer, when that helps
    - the cost
 
-   It carries a label, as Codex sees the outcome: **Agreement**, **Partial agreement**, **Unresolved disagreement**, or **Insufficient information**.
-
 **Then you decide:**
-- **Another round:** reply with your feedback, e.g. *"another round: assume we'll have 3 servers next year"*. Both evaluate again, independently, with your feedback.
+- **Ask again:** reply with your feedback, e.g. *"ask again: assume we'll have 3 servers next year"*. Claude sends Codex a new brief that includes it. If you bring new facts or requirements, Codex takes a fresh look. If you want the recommendation tested, Codex sees it and tries to find its weak points. Claude works out which from what you say.
 - **Approve:** Claude does what you approved. For anything consequential (a migration, deleting things, changing shared systems), it asks for your go-ahead separately. It can also record a lasting decision in `.tandem/decisions.md`, so future discussions don't reopen it.
 - **Reject:** the discussion ends. You can reject at any time.
 
@@ -133,15 +122,19 @@ Other URLs are passed along as text. Codex can't browse from its sandbox.
 
 ## Cost
 
-- **A round is two Codex calls,** one to evaluate and one to compare, **plus Claude's share.**
+- **A round is one Codex call plus Claude's share.**
   - In our first live test, Codex calls cost about $0.04–0.05 each at API rates.
   - Claude's share depends mostly on how long your Claude Code session already is, because every Claude response re-reads the session.
-- **Each round has a $1.00 cap,** Codex and Claude combined. Tandem checks it before each Codex call, so one call can go slightly past it.
-  - **At the cap, Tandem pauses and asks** whether Codex may finish that step.
+- **The brief is limited to 2,000 characters.** A longer one is refused before Codex is called.
+  - It keeps Codex focused, and stops long context from piling up over several rounds.
+  - It doesn't limit what Codex reads in your project.
+- **Codex aims for replies of at most 2,000 characters.** It's a target, not a limit: a longer reply is still shown in full.
+- **Each round has a $1.00 cap,** Codex and Claude combined. Tandem checks it before each Codex call, so **it's a spending threshold, not a guaranteed limit**: a call that has started runs to the end, and the round can finish above it.
+  - **At the cap, Tandem pauses and asks** whether Codex may reply.
   - **A yes adds one more $1.00 to that round,** never an open tab. If that's used up too, Tandem asks again.
   - **A no spends nothing more.**
   - Every new round starts with a fresh cap.
-- **Every step shows the running cost per agent and Codex's time,** e.g. *"Codex $0.09 · Claude $0.15 · total $0.24 (this round $0.24 of its $1.00 cap) · Codex time 25s"*.
+- **Each reply shows the cost so far,** for this round and the whole discussion, e.g. *"this round $0.09 so far (Tandem pauses before a Codex call at $1.00) · whole discussion $0.24 (Codex $0.09 · Claude $0.15) · Codex time 25s"*. Claude's final message isn't in that figure yet; it's added when its turn ends.
 - **`/tandem:usage`** shows totals per agent: today, the last 7 days, the last 30 days and all time.
 - **`.tandem/costs.csv`** is the project's ledger: one row per Codex call and per Claude turn.
 - **The figures are estimates at API rates,** from [prices.json](plugins/tandem/scripts/prices.json). With a ChatGPT plan or a Claude subscription, usage counts against your plan's allowance instead of being billed per token.
@@ -155,7 +148,7 @@ Other URLs are passed along as text. Codex can't browse from its sandbox.
 
 | Command | What it does |
 |---|---|
-| `/tandem:discuss <task>` | Starts a discussion, or continues one when you ask for another round, approve or reject. |
+| `/tandem:discuss <task>` | Starts a discussion, or continues one when you ask again, approve or reject. |
 | `/tandem:usage` | Tokens and estimated cost per agent. |
 
 ## Settings
@@ -165,6 +158,8 @@ Optional, in `.tandem/config.json`:
 ```json
 {
   "maxRoundCostUsd": 1.0,
+  "maxBriefChars": 2000,
+  "targetReplyChars": 2000,
   "keepDiscussions": false,
   "model": "",
   "reasoningEffort": "",
@@ -172,7 +167,9 @@ Optional, in `.tandem/config.json`:
 }
 ```
 
-- `maxRoundCostUsd` sets the per-round cap, Codex and Claude combined. Each time you let Codex finish past it, the round gets one more allowance of the same size.
+- `maxRoundCostUsd` sets the per-round cap, Codex and Claude combined, checked before each Codex call. Each time you let Codex reply past it, the round gets one more allowance of the same size.
+- `maxBriefChars` sets the longest brief Claude may send to Codex, in characters.
+- `targetReplyChars` sets the reply length Codex is asked to aim for, in characters.
 - `keepDiscussions: true` stops ignoring `.tandem/discussions/` in git, so you can commit your conversations.
 - `model` sets which Codex model is used. Leave it empty for Codex's default. `TANDEM_MODEL` works too.
 - `reasoningEffort` (e.g. `low`) asks Codex to think less, for faster, cheaper replies. This isn't verified yet.
@@ -181,7 +178,7 @@ Optional, in `.tandem/config.json`:
 
 ## What Tandem keeps in your project
 
-- `.tandem/discussions/<id>.md`: every discussion, word for word. **Ignored by git by default**, because conversations can include code excerpts and private context.
+- `.tandem/discussions/<id>.md`: every brief and every Codex reply, word for word. Claude's recommendations are in your Claude Code session. **Ignored by git by default**, because conversations can include code excerpts and private context.
 - `.tandem/decisions.md`: lasting decisions, written only when you agree. It can hold sensitive business details, so whether to commit it is up to you.
 - `.tandem/costs.csv`: the cost ledger.
 - `.tandem/refs/` (cloned references) and `.tandem/discussion.json` (the open discussion): always ignored by git.
@@ -190,7 +187,7 @@ Optional, in `.tandem/config.json`:
 
 See [SECURITY.md](SECURITY.md) for the details. In short:
 
-- **What Codex receives:** the brief, both evaluations and comparisons, and your feedback.
+- **What Codex receives:** Claude's briefs, which include your request and feedback, and its own earlier replies.
 - **Codex is read-only.** It runs `--sandbox read-only`, so it can read files in your project and in cloned references, but can't change anything. Read-only still means it *could* open a sensitive file.
 - **References are public only.** Tandem clones them with saved git credentials switched off, so a private repo URL fails to clone instead of being read with your credentials.
 - **Nothing is trusted as instructions.** Content from references and from either agent is treated as input to weigh.
@@ -199,7 +196,7 @@ See [SECURITY.md](SECURITY.md) for the details. In short:
 
 - **"Codex is not signed in":** run `codex logout`, then `codex login`.
 - **"WARNING: Codex could not read any project files":** Codex's tools didn't start. Use the npm Codex CLI, or set `TANDEM_CODEX_CMD` to a complete Codex install.
-- **"paused … cost cap is reached":** that's the safety net. Say yes to let Codex finish (one more $1.00 for that round), or no to stop spending.
+- **"paused … cost cap is reached":** that's the safety net. Say yes to let Codex reply (one more $1.00 for that round), or no to stop spending.
 - **Slow replies:** each Codex call takes roughly 5 seconds to a few minutes. Try `"reasoningEffort": "low"`.
 
 ## Branches

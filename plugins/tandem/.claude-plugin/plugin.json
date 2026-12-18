@@ -1,8 +1,8 @@
 {
   "name": "tandem",
   "displayName": "Tandem AI",
-  "version": "0.6.0",
-  "description": "Two agents. One vision. Both think. Both contribute. You decide. A three-way conversation in rounds: Claude and Codex evaluate independently, compare once, and you steer each next round.",
+  "version": "0.7.0",
+  "description": "Two AI perspectives. One human decision. Claude briefs Codex, weighs its reply and gives you one recommendation. You approve, reject or ask again.",
   "author": {
     "name": "djohnsonkc"
   },

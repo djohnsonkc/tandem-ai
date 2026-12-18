@@ -2,10 +2,12 @@
 
 ## Project purpose
 
-**Tandem AI** ("Two agents. One vision." / "Both think. Both contribute. You decide.") is a lightweight **Claude Code plugin** for a **three-way conversation between the user, Claude and OpenAI Codex, in rounds**.
+**Tandem AI** ("Two AI perspectives. One human decision.") is a lightweight **Claude Code plugin** for a **three-way conversation between the user, Claude and OpenAI Codex, in rounds**.
 
-- **Claude and Codex are peers.** Each evaluates the user's task independently, then they compare once. Neither owns design, implementation or the final word.
-- **Every round ends with the user.** The user reads the assessment and asks for another round with their feedback, approves, or rejects. The agents never start a round on their own.
+- **Claude hosts; Codex is its partner.** Claude runs the process and makes the recommendation. Codex's view carries equal weight on substance, and its meaningful disagreements are always shown.
+- **Every round ends with the user.** The user reads the recommendation and approves, rejects, or asks again. The agents never start a round on their own.
+- **The goal is better-informed human decisions, not consensus.** Two models agreeing doesn't make them right.
+- **It feels like a conversation with Claude.** The user never manages the two agents.
 - **It replaces copy-and-paste.** The user no longer moves work between Claude and ChatGPT by hand.
 
 Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"; don't use it publicly). The plugin id, command prefix and project folder are `tandem` (`/tandem:discuss`, `.tandem/`).
@@ -15,13 +17,14 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
 - **`main`:** Tandem AI, `/tandem:discuss` only.
 - **`full-backup`:** the earlier, design-focused Tandem (`/tandem:design`, Codex UI reviews, design guidance), as it was on `main` before 2026-12-17. Kept for reference and for reusing parts later. Not developed further.
 
-## Direction (approved 2026-12-17)
+## Direction (approved 2026-12-17, flow changed 2026-12-18)
 
 - **Simple, affordable, understandable: the user's standing priority.**
   - Prefer the smallest mechanism that is easy to explain.
   - Don't add machinery the user never sees, or that doesn't clearly earn its keep.
   - Removed for this reason:
     - a card-revision token for approvals
+    - sealed evaluations and the comparison step (2026-12-18)
   - silently skipping Codex's comparison at the cap (the user decides instead)
     - a separate Codex cost limit
     - quick, collaborative and deep modes
@@ -30,43 +33,29 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - It is also model-invoked when the user asks for Codex's view or a second opinion.
   - The user gives Claude whatever context the task needs: files, constraints, URLs, a design skill to use.
   - Tandem adds no built-in guidance. Public GitHub URLs in the brief are shallow-cloned so Codex can read them.
-- **A round** (two Codex calls), in states enforced in code:
-  1. **`discuss start`:** Claude's neutral brief opens the discussion (→ evaluating, round 1). The brief contains:
-     - the user's task, word for word
-     - the facts
-     - preferences and constraints, kept separate from the facts
-     - labeled assumptions
-     - the question, without a preferred answer
-     - relevant decisions from `.tandem/decisions.md`
-
-     Starting another discussion supersedes the open one.
-  2. **`discuss evaluate`:** Claude's evaluation is sealed. Codex evaluates independently (`evaluation-schema.json`), and its prompt never contains Claude's evaluation for the current round (a test enforces this). → comparing.
-  3. **`discuss compare`:** Claude's comparison goes to Codex. Codex returns its own comparison (`comparison-schema.json`):
-     - outcome: agreement, partial agreement, unresolved disagreement, or insufficient information
-     - agreements
-     - disagreements, each with Claude's and Codex's positions
-     - corrections to anything Claude misstated about its view
-     - its recommendation
-     - questions for the user
-     - whether another round would add value
-
-     → awaiting-user.
-  4. **Claude presents the assessment** and stops:
-     - both views
-     - agreed points
-     - disagreements in Codex's wording
-     - Codex's corrections, word for word
-     - questions for the user
-     - the cost
+- **A round** (one Codex call), as the user defined it on 2026-12-18:
+  1. **The user asks.**
+  2. **Claude thinks, then sends Codex a short brief:** `discuss start`, or `discuss round` when the user asks again (→ asking).
+     - The brief has a hard limit, `maxBriefChars` (2,000 by default). A longer one is refused before anything is spent, never trimmed.
+     - It holds the ask in the user's words, the question to settle, where to look, and the facts, constraints and past decisions that matter.
+     - In a fresh assessment, Claude keeps its own opinion out, so Codex's view isn't an echo. This relies on the skill's instructions; code doesn't check it.
+  3. **Codex replies once** with its own evaluation (`evaluation-schema.json`) (→ awaiting-user). Its prompt asks for at most `targetReplyChars` (2,000 by default). That's a target: trimming a reply afterwards would save nothing and could lose its main objection.
+  4. **Claude weighs the reply and presents one recommendation,** then stops. The reply is natural and sized to the question. It always has the recommendation and why, any meaningful disagreement in Codex's words, what approving means, the cost, and a link to Codex's full reply. Agreement, what Codex added and questions for the user appear when they help.
+  5. **The user decides, or asks again.**
+  - If Codex fails, or the cap pauses the call, the brief stays saved and `discuss retry` sends it again.
+  - Starting another discussion supersedes the open one.
 - **The user decides:**
-  - **Another round:** `discuss round` with their feedback, verbatim (→ evaluating, next round). Both evaluate independently again: earlier rounds are visible, the current round's Claude evaluation is sealed.
-  - **Approve:** `discuss end approved`, only after an assessment. It records agreement with the recommendation, and is not permission for consequential changes (migrations, deletions, shared systems), which Claude asks for separately. Claude may offer to record a lasting decision in `.tandem/decisions.md` (Decision / Rationale / Revisit when). That file can hold sensitive business details, so committing it is the user's call.
+  - **Ask again:** `discuss round` with a new brief that includes the user's feedback in their own words. Codex also sees the earlier briefs and its own replies. Claude picks the kind of brief from the user's intent, with no command or setting:
+    - **Fresh assessment** (the default): new facts, requirements or direction. Claude's opinion stays out.
+    - **Challenge:** the user wants the recommendation tested. Claude includes its recommendation and reasons, and Codex looks for the weak points.
+  - **Approve:** `discuss end approved`, only after Codex has replied in the current round. It records agreement with the recommendation, and is not permission for consequential changes (migrations, deletions, shared systems), which Claude asks for separately. Claude may offer to record a lasting decision in `.tandem/decisions.md` (Decision / Rationale / Revisit when). That file can hold sensitive business details, so committing it is the user's call.
   - **Reject:** `discuss end rejected`. Also how the user cancels at any time.
 - **Cost cap per round:** $1.00, Codex plus Claude combined (`maxRoundCostUsd`; the older `maxStageCostUsd` is still read).
   - It is checked before each Codex call, including Claude's tokens so far in the current turn, read live from the transcript.
-  - **There is always a cap** (the user's rule).
-  - At the cap, Tandem pauses before the Codex call, leaves the state unchanged, and Claude asks the user whether Codex may finish that step.
-  - A yes is `discuss evaluate|compare --over-cap`: it adds one more cap-sized allowance to the round (`capExtensions`), never an open tab, and Tandem pauses again if that runs out.
+  - **There is always a cap** (the user's rule). It's a threshold checked before a call, not a guaranteed limit: a call that has started runs to the end. Always describe it that way.
+  - The cost line shows this round and the whole discussion.
+  - At the cap, Tandem pauses before the Codex call, leaves the state unchanged, and Claude asks the user whether Codex may reply.
+  - A yes is `discuss retry --over-cap`: it adds one more cap-sized allowance to the round (`capExtensions`), never an open tab, and Tandem pauses again if that runs out.
   - A no spends nothing more.
   - A new round starts with a fresh cap.
 - **Honest:**
@@ -74,8 +63,8 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - Neither agent claims to have verified what it didn't read.
   - Codex's words are shown as written.
 - **Costs for both agents** are recorded in `.tandem/costs.csv`:
-  - one row per Codex call (`run` = `evaluation` or `comparison`, `agent` = `codex`)
-  - one row per Claude turn while the agents are working (`claude-turn`, `agent` = `claude`). The assessment turn is recorded when the assessment is made, and the decision turn when the discussion ends. Turns while the discussion waits for the user are not charged to it, because unrelated work may happen then.
+  - one row per Codex call (`run` = `evaluation`, `agent` = `codex`)
+  - one row per Claude turn that called Codex (`claude-turn`, `agent` = `claude`), recorded when the turn ends, so weighing the reply and writing the recommendation count. The decision turn is recorded when the discussion ends. Other turns are not charged to it, because unrelated work may happen before the user decides.
   - The `cycle` column holds the discussion id. The ledger keeps the columns of the earlier version, so existing ledgers stay compatible.
   - Claude's tokens come from the hook input's `transcript_path`, counted once per response by message id and priced from `prices.json` (`claude`).
   - If Claude's tokens can't be read, the ledger says "Claude cost unavailable" and Tandem carries on.
@@ -84,14 +73,14 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
 
 ## Layout
 
-- `plugins/tandem/partner.md`: Codex's ground rules as Claude's peer. Prepended to every Codex prompt.
+- `plugins/tandem/partner.md`: Codex's ground rules as Claude's partner. Prepended to every Codex prompt.
 - `plugins/tandem/skills/discuss/SKILL.md`: how Claude runs a discussion. User-invocable and model-invoked.
 - `plugins/tandem/skills/usage/SKILL.md`: `/tandem:usage`, tokens and cost per agent.
-- `plugins/tandem/hooks/hooks.json`: `UserPromptSubmit` and `Stop` hooks. They only track Claude's cost: the prompt hook notes where the turn starts in the transcript, and the Stop hook records Claude's tokens for the turn when a discussion is open. Neither runs Codex.
+- `plugins/tandem/hooks/hooks.json`: `UserPromptSubmit` and `Stop` hooks. They only track Claude's cost: the prompt hook notes where the turn starts in the transcript, and the Stop hook records Claude's tokens for a turn that called Codex. Neither runs Codex.
 - `plugins/tandem/scripts/tandem.mjs`: all commands and hooks. It uses:
   - `claude-usage.mjs`: Claude's tokens per turn, read from the transcript and priced.
   - `references.mjs`: shallow clones of public GitHub URLs. Every git call passes `NO_CREDENTIALS` (`-c credential.helper= -c core.askPass=`), so saved credentials are never used; a test proves it against a real stored credential.
-  - `evaluation-schema.json` and `comparison-schema.json`: the formats Codex must return.
+  - `evaluation-schema.json`: the format Codex must return.
   - `prices.json`: Codex and Claude prices for cost estimates.
 - **Per-project files in `.tandem/`:**
   - **Not ignored:**
@@ -100,7 +89,7 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - **Ignored by git:**
     - `refs/`: cloned references
     - `discussion.json`: the open discussion's state and running totals
-    - `discussions/<id>.md`: the full conversation. Ignored by default because it can hold code excerpts and private context; `keepDiscussions: true` in config lets it be committed.
+    - `discussions/<id>.md`: the briefs and Codex's replies. Ignored by default because it can hold code excerpts and private context; `keepDiscussions: true` in config lets it be committed.
 - **Machine-wide state** in `~/.claude/tandem/` (override with `TANDEM_DATA_DIR`):
   - `usage.jsonl`, for `/tandem:usage`
   - `turns/`: where each project's current turn starts in the transcript
@@ -119,10 +108,12 @@ With `codex-cli 0.167.0-alpha.3.2`, from the Codex desktop app:
 - **The `codex.exe` in `~/.codex/.sandbox-bin` (0.162) is incomplete:** its tool host is missing, so Codex can't read anything. Tandem warns when this happens. Use the npm CLI, or the `codex.exe` next to `codex-code-mode-host.exe`.
 - **Claude's live in-turn cost** is read mid-turn and counted toward the cap. In a very long session, Claude's share was about $0.04 per response.
 
+**0.7.0, first round only (2026-12-18, codex-cli 0.171.0, npm):** one Codex call took 9 seconds and cost about $0.04 (17.5K input tokens, none cached, 190 output). The question needed no project files, and Claude's cost wasn't recorded because the hooks weren't running.
+
 ## Not yet verified
 
-- The round-based flow (0.6.0) with a real Codex.
-- Whether independent evaluation improves decisions, compared with a single agent or a sequential review. Don't claim it does until that has been measured.
+- In 0.7.0 with a real Codex: follow-up rounds (fresh assessment and challenge) and Codex reading project files. Also whether 2,000 characters is the right brief limit and reply target. Gather real usage before adding token limits or tool restrictions.
+- Whether a second view from Codex improves decisions, compared with a single agent or a sequential review. Don't claim it does until that has been measured.
 - A full end-to-end session through the installed plugin, with the hooks recording Claude's turns.
 - `-c model_reasoning_effort=<level>` (config `reasoningEffort`) as a speed and cost setting.
 - `codex exec resume` with Tandem's flags.
