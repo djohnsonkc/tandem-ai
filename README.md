@@ -45,6 +45,17 @@ Use it for anything where a second opinion helps:
   codex login
   ```
 
+## Before you start
+
+Tandem is an early, independent open-source project, not affiliated with Anthropic or OpenAI.
+
+- **Your code goes to both services.** Codex can read any file in your project, including secrets such as `.env` files. Use Tandem only where that's acceptable.
+- **Costs are estimates.** The $1.00 cap is a pause point, not a guaranteed maximum.
+- **AI advice can be wrong, even when both agree.** Check anything important before acting on it.
+- **Be careful with repositories you don't trust.** Their files and settings can influence both agents.
+
+See [SECURITY.md](SECURITY.md) for details.
+
 ## Install
 
 You install Tandem once, then use it in any project. The same steps work on Windows, macOS and Linux.
