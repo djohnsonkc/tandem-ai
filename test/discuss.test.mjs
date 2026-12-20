@@ -464,6 +464,44 @@ test('Windows: a wrapper Tandem does not recognize gets a clear error, not a she
   assert.ok(!fs.existsSync(path.join(dir, 'RAN')));
 });
 
+// A folder whose codex.cmd looks like npm's and leads to the fake Codex.
+function npmCodex(name) {
+  const dir = path.join(base, name);
+  const bin = path.join(dir, 'node_modules', '@openai', 'codex', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.copyFileSync(FAKE, path.join(bin, 'codex.js'));
+  fs.writeFileSync(path.join(bin, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(path.join(dir, 'codex.cmd'), '"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+  return dir;
+}
+
+test('Windows: an unrecognized codex earlier on PATH is reported, not skipped for a later one', { skip: !WINDOWS }, () => {
+  const wrapper = path.join(base, 'wrapper');
+  fs.mkdirSync(wrapper);
+  fs.writeFileSync(path.join(wrapper, 'codex.cmd'), '@echo hi\r\n');
+  const npm = npmCodex('npm');
+  assert.match(open(onPath(wrapper, npm)).stdout, /can't start .*wrapper\\codex\.cmd without a shell/);
+  assert.equal(prompts().length, 0);
+  assert.match(open(onPath(npm, wrapper)).stdout, /Codex has replied/);
+});
+
+test('Windows: a codex.cmd that cannot be read gets a clear error', { skip: !WINDOWS }, () => {
+  const npm = npmCodex('npm');
+  const deny = spawnSync('icacls', [path.join(npm, 'codex.cmd'), '/deny', '*S-1-1-0:(RD)'], { encoding: 'utf8' });
+  assert.equal(deny.status, 0, deny.stderr);
+  assert.match(open(onPath(npm)).stdout, /can't read .*codex\.cmd to find Codex: /);
+});
+
+test('Windows: a git.exe inside the project is never run', { skip: !WINDOWS }, () => {
+  const top = repo;
+  repo = path.join(top, 'sub'); // Tandem starts here; only the real git can tell that the project is `top`
+  fs.mkdirSync(repo);
+  fs.copyFileSync(process.execPath, path.join(repo, 'git.exe'));
+  assert.match(open({ NoDefaultCurrentDirectoryInExePath: undefined }).stdout, /Codex has replied/);
+  assert.ok(fs.existsSync(path.join(top, '.tandem', 'discussion.json')));
+  assert.ok(!fs.existsSync(path.join(repo, '.tandem')));
+});
+
 test('macOS and Linux: codex is found on PATH', { skip: WINDOWS }, () => {
   const dir = path.join(base, 'bin dir');
   fs.mkdirSync(dir);

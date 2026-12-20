@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2 (2026-12-20)
+
+- **Security fix (Windows): a `git.exe` inside a project is never run.** Windows can look in the current folder before `PATH`, so a cloned repository could have supplied its own.
+- **Windows: the first `codex` on your `PATH` is the one used.** If Tandem can't start it, you get a clear error. Before, Tandem silently tried the next one, which could be a different version.
+- **Windows: a `codex.cmd` that can't be read** gets a clear error instead of a crash.
+
 ## 0.7.1 (2026-12-19)
 
 - **Security fix: Codex no longer starts through a shell.** Before, a crafted `model` in a project's `.tandem/config.json` could run a command on your machine when a discussion started. A cloned repository can include that file, so please update.

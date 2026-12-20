@@ -35,7 +35,12 @@ function entryPointOf(shim) {
 function launch(file) {
   if (/\.[cm]?js$/i.test(file)) return { file: process.execPath, args: [file] };
   if (!WINDOWS || /\.exe$/i.test(file)) return { file, args: [] };
-  const entry = /\.cmd$/i.test(file) ? entryPointOf(file) : '';
+  let entry = '';
+  try {
+    if (/\.cmd$/i.test(file)) entry = entryPointOf(file);
+  } catch (e) {
+    return { error: `Tandem can't read ${file} to find Codex: ${e.message}` };
+  }
   if (entry) return { file: process.execPath, args: [entry] };
   return {
     error: `Tandem can't start ${file} without a shell. Set TANDEM_CODEX_CMD to the full path of codex.exe, or of Codex's codex.js.`,
@@ -56,12 +61,7 @@ export function resolveCodex(env = process.env) {
   }
   // Only absolute PATH folders count, so a `codex` inside the project is never picked up by accident.
   const dirs = (env.PATH || '').split(path.delimiter).map((d) => d.replace(/^"(.*)"$/, '$1')).filter((d) => path.isAbsolute(d));
-  let unsupported = null;
-  for (const file of dirs.flatMap((d) => variants(path.join(d, 'codex')))) {
-    if (!(WINDOWS ? isFile(file) : isExecutable(file))) continue;
-    const l = launch(file);
-    if (!l.error) return l;
-    unsupported ??= l;
-  }
-  return unsupported || { error: NOT_FOUND };
+  // The first match is the user's Codex. If it can't be started, say so rather than run a different one.
+  const first = dirs.flatMap((d) => variants(path.join(d, 'codex'))).find(WINDOWS ? isFile : isExecutable);
+  return first ? launch(first) : { error: NOT_FOUND };
 }

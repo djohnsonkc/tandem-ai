@@ -26,6 +26,10 @@ import { readClaudeUsage, summarizeClaudeUsage, transcriptSize } from './claude-
 import { resolveCodex } from './codex-command.mjs';
 import { prepareReferences } from './references.mjs';
 
+// Windows looks for a program in the current folder before PATH, so a cloned repository could supply its own
+// git.exe. This turns that off for everything Tandem starts.
+process.env.NoDefaultCurrentDirectoryInExePath = '1';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EVALUATION_SCHEMA_PATH = path.join(HERE, 'evaluation-schema.json');
 const PARTNER_PATH = path.join(HERE, '..', 'partner.md');

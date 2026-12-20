@@ -25,7 +25,7 @@ Tandem is a Claude Code plugin. It runs on your machine and talks to two service
 ## Boundaries Tandem enforces in code
 
 - **Codex is read-only.** Every Codex run uses `--sandbox read-only`. On Windows, the unelevated sandbox allows reads and denies writes.
-- **No shell.** Tandem starts Codex directly, with each argument passed separately, so a project's path or its `.tandem/config.json` can't run a command. It looks for `codex` only in absolute `PATH` folders, or at `TANDEM_CODEX_CMD`. Tests check this.
+- **No shell.** Tandem starts Codex directly, with each argument passed separately, so a project's path or its `.tandem/config.json` can't run a command. It looks for `codex` only in absolute `PATH` folders, or at `TANDEM_CODEX_CMD`. On Windows, a `git.exe` inside a project is never run either. Tests check this.
 - **No saved credentials for references.** GitHub URLs are cloned with every credential helper switched off and no password prompts. A private repo fails to clone instead of being cloned with your credentials. A test checks this against a real saved credential.
 - **No automatic loops.** Each command makes at most one Codex call. A discussion can only be approved after Codex has replied in the current round.
 - **Brief limit.** A brief over the character limit (`maxBriefChars`, 2,000 by default) is refused before Codex is called.
