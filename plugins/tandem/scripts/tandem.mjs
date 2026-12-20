@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readClaudeUsage, summarizeClaudeUsage, transcriptSize } from './claude-usage.mjs';
+import { resolveCodex } from './codex-command.mjs';
 import { prepareReferences } from './references.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -290,10 +291,6 @@ function spendLine(d, live, cfg) {
 
 // ---------------------------------------------------------------- Codex
 
-function quoteArg(s) {
-  return `"${String(s).replace(/"/g, '\\"')}"`;
-}
-
 // Sums usage from `codex exec --json` turn.completed events. As in the OpenAI API, cached input is a
 // subset of input tokens and reasoning tokens are a subset of output tokens.
 function parseCodexEvents(stdout) {
@@ -342,8 +339,6 @@ function summarizeCodexError(output, code) {
   let msg = errLine.replace(/^\S+Z\s+ERROR\s+\S+:\s*/, '').replace(/^ERROR:\s*/, '');
   if (/refresh|sign in|log ?in|unauthori[sz]ed|401/i.test(output)) {
     msg = 'Codex is not signed in (or the sign-in expired). Run `codex login` in a terminal.';
-  } else if (/not recognized|command not found|ENOENT/i.test(output)) {
-    msg = 'Codex CLI not found. Install it with `npm i -g @openai/codex`.';
   }
   if (msg.length > 300) msg = msg.slice(0, 300) + '…';
   return `Codex exited with code ${code}${msg ? `: ${msg}` : ''}`;
@@ -351,9 +346,10 @@ function summarizeCodexError(output, code) {
 
 // Runs `codex exec` read-only with the reply schema. Resolves { ok, data, usage } or { ok:false, error, usage }.
 function runCodex({ root, prompt, cfg, schemaPath }) {
+  const codex = resolveCodex();
+  if (codex.error) return Promise.resolve({ ok: false, error: codex.error, usage: null });
   return new Promise((resolve) => {
     const outFile = path.join(os.tmpdir(), `tandem-reply-${process.pid}-${Date.now()}.json`);
-    const codexCmd = process.env.TANDEM_CODEX_CMD || 'codex';
     const args = [
       'exec',
       '--sandbox', 'read-only',
@@ -369,13 +365,17 @@ function runCodex({ root, prompt, cfg, schemaPath }) {
     // is on, so Codex couldn't read a single project file. The unelevated sandbox allows reads and still
     // denies writes. (A bare TOML word is taken as a literal string, so no quotes are needed.)
     if (process.platform === 'win32') args.push('-c', 'windows.sandbox=unelevated');
-    if (cfg.model) args.push('-m', cfg.model);
+    if (cfg.model) args.push('-m', String(cfg.model));
     if (/^[a-z]+$/.test(cfg.reasoningEffort || '')) args.push('-c', `model_reasoning_effort=${cfg.reasoningEffort}`);
     args.push('-'); // prompt on stdin
-    // shell:true so `codex` resolves to codex.cmd on Windows. Only fixed flags and paths are on the
-    // command line; the prompt (which contains user and agent text) goes through stdin.
-    const cmdline = `${codexCmd} ${args.map(quoteArg).join(' ')}`;
-    const child = spawn(cmdline, { cwd: root, shell: true, windowsHide: true });
+    // Never through a shell: the project's path and its config (`model`) are in these arguments, and a cloned
+    // repository can supply both. The prompt goes through stdin.
+    let child;
+    try {
+      child = spawn(codex.file, [...codex.args, ...args], { cwd: root, shell: false, windowsHide: true });
+    } catch (e) {
+      return resolve({ ok: false, error: `Could not start Codex: ${e.message}`, usage: null });
+    }
     let stderr = '';
     let stdout = '';
     let settled = false;
@@ -529,8 +529,9 @@ function capPause(d, cfg, cap) {
       `Tandem: paused before calling Codex. The round's cost cap is reached (${cap}).${typical}\n` +
       `Ask the user: let Codex reply? That raises this round's cap by ${fmtUsd(cfg.maxRoundCostUsd)}, ` +
       `to ${fmtUsd(cfg.maxRoundCostUsd * (2 + (d.capExtensions || 0)))}; Tandem pauses again if that is reached too. ` +
+      'The cap is checked against estimated spending so far. It does not forecast the next call or stop it partway. ' +
       'If yes, run `discuss retry --over-cap`; the brief is saved. ' +
-      'If no, nothing more is spent: they can reject (`discuss end rejected`) or leave the discussion open for later.',
+      'If no, Tandem skips this Codex call (your own replies still cost): they can reject (`discuss end rejected`) or leave the discussion open for later.',
     code: 0,
   };
 }

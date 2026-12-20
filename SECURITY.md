@@ -25,10 +25,11 @@ Tandem is a Claude Code plugin. It runs on your machine and talks to two service
 ## Boundaries Tandem enforces in code
 
 - **Codex is read-only.** Every Codex run uses `--sandbox read-only`. On Windows, the unelevated sandbox allows reads and denies writes.
+- **No shell.** Tandem starts Codex directly, with each argument passed separately, so a project's path or its `.tandem/config.json` can't run a command. It looks for `codex` only in absolute `PATH` folders, or at `TANDEM_CODEX_CMD`. Tests check this.
 - **No saved credentials for references.** GitHub URLs are cloned with every credential helper switched off and no password prompts. A private repo fails to clone instead of being cloned with your credentials. A test checks this against a real saved credential.
 - **No automatic loops.** Each command makes at most one Codex call. A discussion can only be approved after Codex has replied in the current round.
 - **Brief limit.** A brief over the character limit (`maxBriefChars`, 2,000 by default) is refused before Codex is called.
-- **Cost cap.** Each round has a cap of about $1.00 of combined estimated cost, checked before each Codex call. It is a threshold, not a guaranteed limit: a call that has started runs to the end, so a round can finish above it. At the cap, Tandem pauses before calling Codex. Continuing takes an explicit override, which adds one more cap-sized allowance, never an unlimited one.
+- **Cost cap.** Each round has a cap of about $1.00 of combined estimated cost, checked before each Codex call. It is a threshold, not a guaranteed limit: a call that has started runs to the end, so a round can finish above it. The check uses estimated spending so far and doesn't forecast the next call. At the cap, Tandem pauses before calling Codex; saying no skips that call, but doesn't stop Claude's own usage. Continuing takes an explicit override, which adds one more cap-sized allowance, never an unlimited one.
 
 ## Boundaries that rely on instructions only
 
@@ -42,5 +43,6 @@ These are instructions to the agents, not technical enforcement:
 
 ## Not covered yet
 
+- A project's `.tandem/config.json` is trusted for settings. A repository you clone can include one that raises the cost cap or picks a costlier model, so check that file first in repositories you don't trust.
 - Tandem doesn't scan for secrets before Codex reads files, and doesn't restrict which files Codex may read. Keep secrets out of your working tree, or out of the projects where you use Tandem.
 - Tandem doesn't ask for confirmation before cloning a reference URL that you or Claude included.

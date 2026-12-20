@@ -1,6 +1,6 @@
 {
   "name": "tandem",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "private": true,
   "description": "Tandem AI: a three-way conversation between you, Claude Code and Codex, in rounds",
   "type": "module",

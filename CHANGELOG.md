@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 (2026-12-19)
+
+- **Security fix: Codex no longer starts through a shell.** Before, a crafted `model` in a project's `.tandem/config.json` could run a command on your machine when a discussion started. A cloned repository can include that file, so please update.
+- **`TANDEM_CODEX_CMD` takes one path,** to an executable or a Node entry point. A command with arguments no longer works.
+- **Codex is looked up only in absolute `PATH` folders,** never in the project folder. On Windows, the npm install and `codex.exe` both work. A wrapper script Tandem doesn't recognize gets a clear error.
+- **Clearer cost wording.** The $1.00 cap is checked against estimated spending so far. It doesn't forecast the next call, and saying no skips that Codex call rather than stopping all spending. How the cap works hasn't changed.
+
 ## 0.7.0 (2026-12-18)
 
 - **A simpler flow, hosted by Claude.** You ask; Claude thinks and sends Codex a short brief; Codex replies; Claude weighs the reply and presents one recommendation; you decide or ask again.

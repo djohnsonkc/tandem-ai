@@ -1,7 +1,7 @@
 {
   "name": "tandem",
   "displayName": "Tandem AI",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Two AI perspectives. One human decision. Claude briefs Codex, weighs its reply and gives you one recommendation. You approve, reject or ask again.",
   "author": {
     "name": "djohnsonkc"

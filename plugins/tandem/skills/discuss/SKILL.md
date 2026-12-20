@@ -100,11 +100,11 @@ Include when it helps:
 
 ## The cost cap
 
-Each round has a cost cap: $1.00 by default (`maxRoundCostUsd`), counting Codex and Claude together. Tandem checks it before each Codex call, so it's a spending threshold, not a guaranteed limit: a call that has started runs to the end, and the round can finish above it. Describe it that way to the user.
+Each round has a cost cap: $1.00 by default (`maxRoundCostUsd`), counting Codex and Claude together. Tandem checks it before each Codex call, so it's a spending threshold, not a guaranteed limit: a call that has started runs to the end, and the round can finish above it. The check uses estimated spending so far and doesn't forecast the next call. Describe it that way to the user.
 
 At the cap, Tandem pauses before calling Codex and keeps the brief:
 1. Ask the user whether Codex may reply, using Tandem's figures.
 2. **If yes:** run `discuss retry --over-cap`. That adds one more cap-sized allowance to the round, never an open tab.
-3. **If no:** nothing more is spent. The user can reject, or leave the discussion open for later.
+3. **If no:** that Codex call is skipped. Don't say all spending stops: your own replies still cost. The user can reject, or leave the discussion open for later.
 
 `discuss status` shows the open discussion, its round, what it's waiting for, and its cost.

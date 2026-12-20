@@ -56,7 +56,7 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
   - The cost line shows this round and the whole discussion.
   - At the cap, Tandem pauses before the Codex call, leaves the state unchanged, and Claude asks the user whether Codex may reply.
   - A yes is `discuss retry --over-cap`: it adds one more cap-sized allowance to the round (`capExtensions`), never an open tab, and Tandem pauses again if that runs out.
-  - A no spends nothing more.
+  - A no skips that Codex call. It doesn't stop all spending: Claude's own replies still cost.
   - A new round starts with a fresh cap.
 - **Honest:**
   - Disagreements are shown, never quietly settled.
@@ -78,6 +78,7 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
 - `plugins/tandem/skills/usage/SKILL.md`: `/tandem:usage`, tokens and cost per agent.
 - `plugins/tandem/hooks/hooks.json`: `UserPromptSubmit` and `Stop` hooks. They only track Claude's cost: the prompt hook notes where the turn starts in the transcript, and the Stop hook records Claude's tokens for a turn that called Codex. Neither runs Codex.
 - `plugins/tandem/scripts/tandem.mjs`: all commands and hooks. It uses:
+  - `codex-command.mjs`: finds Codex and how to start it without a shell. On Windows it reads npm's `codex.cmd` for the Node entry point it starts. Never start Codex through a shell: a cloned repo's config reaches the arguments.
   - `claude-usage.mjs`: Claude's tokens per turn, read from the transcript and priced.
   - `references.mjs`: shallow clones of public GitHub URLs. Every git call passes `NO_CREDENTIALS` (`-c credential.helper= -c core.askPass=`), so saved credentials are never used; a test proves it against a real stored credential.
   - `evaluation-schema.json`: the format Codex must return.
@@ -125,7 +126,7 @@ With `codex-cli 0.167.0-alpha.3.2`, from the Codex desktop app:
 - Work incrementally and keep changes focused.
 - Hooks must never wedge a session. On any error they print nothing and let Claude carry on.
 - Never claim Codex said or agreed to something it didn't, and never claim tests passed unless they ran.
-- Automated tests use a fake Codex (`TANDEM_CODEX_CMD`), fake transcripts and local git fixtures (`TANDEM_GITHUB_BASE`). A live Codex run is the final acceptance check.
+- Automated tests use a fake Codex (`TANDEM_CODEX_CMD`, one path with no arguments), fake transcripts and local git fixtures (`TANDEM_GITHUB_BASE`). A live Codex run is the final acceptance check.
 - Keep secrets out of what's sent to Codex. Reference clones never use saved git credentials. `SECURITY.md` says what is enforced in code and what relies on instructions; keep it accurate.
 - Don't commit, push or publish without the user's permission.
 

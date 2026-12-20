@@ -26,7 +26,7 @@ Tandem is a three-way conversation between you, Claude Code and OpenAI Codex, in
 - **One clear recommendation.** You don't have to referee two essays. Claude tells you what it recommends and what Codex added.
 - **Better decisions, not consensus.** Two AI models agreeing doesn't make them right. Where Codex meaningfully disagrees, you see its position in its own words and why Claude came down where it did. Codex's full reply is always one click away.
 - **You steer every round.** Reply naturally: *"go with Codex on that"*, *"ask again, but assume 3 servers"*, or *"good, let's do it"*.
-- **Predictable cost.** A round is one Codex call plus Claude's share. The brief has a length limit, and Tandem checks each round against a $1.00 cap before calling Codex.
+- **Visible cost.** A round is one Codex call plus Claude's share, and each reply shows the estimate so far. If a round has already reached $1.00, Tandem asks you before calling Codex. That's a pause point, not a guaranteed maximum.
 
 Use it for anything where a second opinion helps:
 - a design concept
@@ -132,10 +132,10 @@ Other URLs are passed along as text, and so are GitHub URLs you add when you ask
   - It keeps Codex focused, and stops long context from piling up over several rounds.
   - It doesn't limit what Codex reads in your project.
 - **Codex aims for replies of at most 2,000 characters.** It's a target, not a limit: a longer reply is still shown in full.
-- **Each round has a $1.00 cap,** Codex and Claude combined. Tandem checks it before each Codex call, so **it's a spending threshold, not a guaranteed limit**: a call that has started runs to the end, and the round can finish above it.
+- **Each round has a $1.00 cap,** Codex and Claude combined. Tandem checks it before each Codex call, so **it's a spending threshold, not a guaranteed limit**: a call that has started runs to the end, and the round can finish above it. The check uses estimated spending so far; it doesn't forecast the next call.
   - **At the cap, Tandem pauses and asks** whether Codex may reply.
   - **A yes adds one more $1.00 to that round,** never an open tab. If that's used up too, Tandem asks again.
-  - **A no spends nothing more.**
+  - **A no skips that Codex call.** Claude's own replies still cost, as in any session.
   - Every new round starts with a fresh cap.
 - **Each reply shows the cost so far,** for this round and the whole discussion, e.g. *"this round $0.09 so far (Tandem pauses before a Codex call at $1.00) · whole discussion $0.24 (Codex $0.09 · Claude $0.15) · Codex time 25s"*. Claude's final message isn't in that figure yet; it's added when its turn ends.
 - **`/tandem:usage`** shows totals per agent: today, the last 7 days, the last 30 days and all time.
@@ -177,7 +177,7 @@ Optional, in `.tandem/config.json`:
 - `model` sets which Codex model is used. Leave it empty for Codex's default. `TANDEM_MODEL` works too.
 - `reasoningEffort` (e.g. `low`) asks Codex to think less, for faster, cheaper replies. This isn't verified yet.
 - `priceModel` sets which Codex price is used for cost estimates.
-- `TANDEM_CODEX_CMD` (an environment variable) points Tandem at a specific Codex executable.
+- `TANDEM_CODEX_CMD` (an environment variable) points Tandem at a specific Codex: the full path of one executable (`codex.exe`) or Node entry point (`codex.js`). It isn't a shell command, so it can't include arguments.
 
 ## What Tandem keeps in your project
 
@@ -197,9 +197,11 @@ See [SECURITY.md](SECURITY.md) for the details. In short:
 
 ## Troubleshooting
 
+- **"Codex CLI not found":** install it with `npm i -g @openai/codex`, or set `TANDEM_CODEX_CMD`.
+- **"can't start … without a shell":** the `codex` on your `PATH` is a wrapper script Tandem doesn't recognize. Set `TANDEM_CODEX_CMD` to the `codex.exe` or `codex.js` it starts.
 - **"Codex is not signed in":** run `codex logout`, then `codex login`.
 - **"WARNING: Codex could not read any project files":** Codex's tools didn't start. Use the npm Codex CLI, or set `TANDEM_CODEX_CMD` to a complete Codex install.
-- **"paused … cost cap is reached":** that's the safety net. Say yes to let Codex reply (one more $1.00 for that round), or no to stop spending.
+- **"paused … cost cap is reached":** that's the safety net. Say yes to let Codex reply (one more $1.00 for that round), or no to skip that call.
 - **Slow replies:** each Codex call takes roughly 5 seconds to a few minutes. Try `"reasoningEffort": "low"`.
 
 ## Branches

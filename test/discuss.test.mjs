@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveCodex } from '../plugins/tandem/scripts/codex-command.mjs';
 import { normalizeModel, readClaudeUsage, summarizeClaudeUsage } from '../plugins/tandem/scripts/claude-usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +28,7 @@ function run(args, { input = '', extra = {} } = {}) {
     env: {
       ...process.env,
       TANDEM_DATA_DIR: data,
-      TANDEM_CODEX_CMD: `"${process.execPath}" "${FAKE}"`,
+      TANDEM_CODEX_CMD: FAKE,
       FAKE_CODEX_PROMPT_OUT: promptLog,
       FAKE_CODEX_REVIEW: EVAL(),
       ...extra,
@@ -282,7 +283,7 @@ test("Claude's tokens so far in the turn count; at the cap, Tandem pauses and as
   assert.match(p.stdout, /paused before calling Codex\. The round's cost cap is reached \(this round has cost \$0\.19, at or over its \$0\.10 cap\)/);
   assert.match(p.stdout, /Ask the user: let Codex reply\? That raises this round's cap by \$0\.10, to \$0\.20/);
   assert.match(p.stdout, /`discuss retry --over-cap`/);
-  assert.match(p.stdout, /If no, nothing more is spent/);
+  assert.match(p.stdout, /does not forecast the next call[\s\S]*If no, Tandem skips this Codex call/);
   assert.equal(prompts().length, 1);
   assert.equal(state().status, 'asking');
   assert.match(discuss('retry').stdout, /paused before calling Codex/); // still paused without the user's yes
@@ -397,6 +398,92 @@ test('reasoningEffort and model settings are passed to Codex', () => {
 });
 
 // ------------------------------------------------------------------ costs and the ledger
+
+// ------------------------------------------------------------------ starting Codex
+
+const WINDOWS = process.platform === 'win32';
+
+// Looks Codex up on PATH: the given folders, then the real PATH without any folder that holds a real Codex.
+function onPath(...dirs) {
+  const real = process.env.PATH.split(path.delimiter).filter((d) => !['codex', 'codex.exe', 'codex.cmd'].some((f) => fs.existsSync(path.join(d, f))));
+  return { TANDEM_CODEX_CMD: '', PATH: [...dirs, ...real].join(path.delimiter) };
+}
+
+test('project config cannot run a command: every setting reaches Codex as one plain argument', () => {
+  for (const model of ['x" & echo hi> INJECTED & rem "', '$(touch INJECTED)', '`touch INJECTED`', '"; touch INJECTED; "', '%PATH%']) {
+    write('.tandem/config.json', JSON.stringify({ model }));
+    const r = open();
+    assert.match(r.stdout, /Codex has replied/);
+    const { args } = prompts().at(-1);
+    assert.equal(args[args.indexOf('-m') + 1], model);
+    assert.ok(!fs.existsSync(path.join(repo, 'INJECTED')), model);
+  }
+});
+
+test('Codex and the project can be in folders with spaces', () => {
+  const tool = path.join(base, 'my tools', 'fake codex.mjs');
+  fs.mkdirSync(path.dirname(tool));
+  fs.copyFileSync(FAKE, tool);
+  repo = path.join(base, 'my $HOME & project');
+  fs.mkdirSync(repo);
+  for (const cmd of [tool, `"${tool}"`]) {
+    assert.match(open({ TANDEM_CODEX_CMD: cmd }).stdout, /Codex has replied/);
+    const { args } = prompts().at(-1);
+    assert.equal(args[args.indexOf('-C') + 1], repo);
+  }
+});
+
+test('a native executable is started directly', () => {
+  assert.deepEqual(resolveCodex({ TANDEM_CODEX_CMD: process.execPath }), { file: process.execPath, args: [] });
+});
+
+test("Windows: npm's codex.cmd is not run; the entry point it names is", { skip: !WINDOWS }, () => {
+  const npm = path.join(base, 'npm global');
+  const entry = path.join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.copyFileSync(FAKE, entry);
+  fs.writeFileSync(path.join(npm, 'node_modules', '@openai', 'codex', 'package.json'), '{"type":"module"}');
+  const ran = path.join(base, 'SHIM_RAN');
+  const shim = path.join(npm, 'codex.cmd');
+  fs.writeFileSync(
+    shim,
+    `@ECHO off\r\necho x> "${ran}"\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n`
+  );
+  for (const extra of [onPath(npm), { TANDEM_CODEX_CMD: shim }, { TANDEM_CODEX_CMD: path.join(npm, 'codex') }]) {
+    assert.match(open(extra).stdout, /Codex has replied/);
+  }
+  assert.equal(prompts().length, 3);
+  assert.ok(!fs.existsSync(ran));
+});
+
+test('Windows: a wrapper Tandem does not recognize gets a clear error, not a shell', { skip: !WINDOWS }, () => {
+  const dir = path.join(base, 'bin');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'codex.cmd'), '@echo x> "%~dp0RAN"\r\n');
+  assert.match(open(onPath(dir)).stdout, /can't start .*codex\.cmd without a shell\. Set TANDEM_CODEX_CMD/);
+  assert.ok(!fs.existsSync(path.join(dir, 'RAN')));
+});
+
+test('macOS and Linux: codex is found on PATH', { skip: WINDOWS }, () => {
+  const dir = path.join(base, 'bin dir');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+  assert.match(open(onPath(dir)).stdout, /Codex has replied/);
+});
+
+test('a codex inside the project is never used', () => {
+  for (const f of ['codex', 'codex.exe', 'codex.cmd']) {
+    write(f, 'x');
+    fs.chmodSync(path.join(repo, f), 0o755);
+  }
+  assert.match(open(onPath('.', '')).stdout, /Codex CLI not found\. Install it/);
+});
+
+test('TANDEM_CODEX_CMD with arguments is refused with an explanation', () => {
+  const r = open({ TANDEM_CODEX_CMD: `"${process.execPath}" "${FAKE}"` });
+  assert.match(r.stdout, /TANDEM_CODEX_CMD is not a file: .*without arguments/);
+  assert.equal(prompts().length, 0);
+});
 
 test('every Codex reply is in the project ledger, with the topic, agent and discussion id', () => {
   open({}, ['--topic', 'Pick a database']);
