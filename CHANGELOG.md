@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3 (2026-12-20)
+
+- **Security fix (Windows): the `git.exe` protection from 0.7.2 now works on every Node version.** It had no effect on older ones, such as Node 20. Tandem now starts git by its full path from `PATH`, as it does Codex.
+
 ## 0.7.2 (2026-12-20)
 
 - **Security fix (Windows): a `git.exe` inside a project is never run.** Windows can look in the current folder before `PATH`, so a cloned repository could have supplied its own.

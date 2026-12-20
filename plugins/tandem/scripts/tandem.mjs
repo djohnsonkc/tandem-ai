@@ -24,11 +24,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readClaudeUsage, summarizeClaudeUsage, transcriptSize } from './claude-usage.mjs';
 import { resolveCodex } from './codex-command.mjs';
+import { runGit } from './programs.mjs';
 import { prepareReferences } from './references.mjs';
-
-// Windows looks for a program in the current folder before PATH, so a cloned repository could supply its own
-// git.exe. This turns that off for everything Tandem starts.
-process.env.NoDefaultCurrentDirectoryInExePath = '1';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EVALUATION_SCHEMA_PATH = path.join(HERE, 'evaluation-schema.json');
@@ -58,7 +55,7 @@ function readStdin() {
 }
 
 function projectRoot(cwd) {
-  const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', windowsHide: true });
+  const r = runGit(['rev-parse', '--show-toplevel'], { cwd });
   return r.status === 0 && r.stdout.trim() ? path.resolve(r.stdout.trim()) : path.resolve(cwd);
 }
 
@@ -328,7 +325,8 @@ function parseCodexEvents(stdout) {
 function killTree(child) {
   try {
     if (process.platform === 'win32') {
-      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
+      const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+      spawnSync(taskkill, ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
     } else {
       child.kill('SIGKILL');
     }

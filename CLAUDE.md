@@ -79,6 +79,7 @@ Naming: the product is **Tandem AI** (an internal working name was "Tandem lite"
 - `plugins/tandem/hooks/hooks.json`: `UserPromptSubmit` and `Stop` hooks. They only track Claude's cost: the prompt hook notes where the turn starts in the transcript, and the Stop hook records Claude's tokens for a turn that called Codex. Neither runs Codex.
 - `plugins/tandem/scripts/tandem.mjs`: all commands and hooks. It uses:
   - `codex-command.mjs`: finds Codex and how to start it without a shell. On Windows it reads npm's `codex.cmd` for the Node entry point it starts. Never start Codex through a shell: a cloned repo's config reaches the arguments.
+  - `programs.mjs`: finds programs on `PATH` and runs git. Start every program by full path: by name, Windows may run one from the project folder.
   - `claude-usage.mjs`: Claude's tokens per turn, read from the transcript and priced.
   - `references.mjs`: shallow clones of public GitHub URLs. Every git call passes `NO_CREDENTIALS` (`-c credential.helper= -c core.askPass=`), so saved credentials are never used; a test proves it against a real stored credential.
   - `evaluation-schema.json`: the format Codex must return.

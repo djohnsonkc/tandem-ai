@@ -3,26 +3,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { findOnPath, isFile, WINDOWS } from './programs.mjs';
 
 const NOT_FOUND = 'Codex CLI not found. Install it with `npm i -g @openai/codex`.';
-const WINDOWS = process.platform === 'win32';
-
-function isFile(p) {
-  try {
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isExecutable(p) {
-  try {
-    fs.accessSync(p, fs.constants.X_OK);
-    return isFile(p);
-  } catch {
-    return false;
-  }
-}
 
 // npm installs `codex` on Windows as codex.cmd, a batch file that only a shell can run. It names the Node
 // entry point it starts, e.g. "%dp0%\node_modules\@openai\codex\bin\codex.js", so Tandem starts that instead.
@@ -59,9 +42,7 @@ export function resolveCodex(env = process.env) {
       ? launch(found)
       : { error: `TANDEM_CODEX_CMD is not a file: ${custom}. It takes the path of one executable or Node entry point, without arguments.` };
   }
-  // Only absolute PATH folders count, so a `codex` inside the project is never picked up by accident.
-  const dirs = (env.PATH || '').split(path.delimiter).map((d) => d.replace(/^"(.*)"$/, '$1')).filter((d) => path.isAbsolute(d));
   // The first match is the user's Codex. If it can't be started, say so rather than run a different one.
-  const first = dirs.flatMap((d) => variants(path.join(d, 'codex'))).find(WINDOWS ? isFile : isExecutable);
+  const first = findOnPath(variants('codex'), env);
   return first ? launch(first) : { error: NOT_FOUND };
 }

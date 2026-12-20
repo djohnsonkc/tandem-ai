@@ -1,9 +1,9 @@
 // References: GitHub repos (or a linked folder) mentioned in a discussion are shallow-cloned, read-only and
 // cached, so Codex can read them. Other URLs stay as text: Codex can't browse from its sandbox.
-import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runGit } from './programs.mjs';
 
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_REFERENCES = 6;
@@ -48,11 +48,9 @@ function fresh(marker) {
 export const NO_CREDENTIALS = ['-c', 'credential.helper=', '-c', 'core.askPass='];
 
 function git(args, cwd) {
-  return spawnSync('git', [...NO_CREDENTIALS, ...args], {
+  return runGit([...NO_CREDENTIALS, ...args], {
     cwd,
-    encoding: 'utf8',
     timeout: 120_000,
-    windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' },
   });
 }
